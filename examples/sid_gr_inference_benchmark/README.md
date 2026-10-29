@@ -232,7 +232,9 @@ the file with `--catalog items.jsonl`:
     `images/build.sh configs/solutions/vedantjh2_sglang_shared_graphs.yaml CHECKOUT`.
     That commit captures the graphs at startup for one beam width,
     `SGLANG_BEAM_SHARED_CONTEXT_WIDTH`, so the solution sets it to 256 and runs
-    only with scenarios of that beam width.
+    only with scenarios of that beam width. It replays them only for decode
+    batches whose requests are all at one decode step and decodes other batches
+    eagerly; the report's CUDA graph row gives the share.
 - [tools/make_catalog.py](tools/make_catalog.py) writes a seeded synthetic
   catalog in the `model.sid_codebooks` layout, with Zipf fan-out, and prints
   the scenario keys for it:

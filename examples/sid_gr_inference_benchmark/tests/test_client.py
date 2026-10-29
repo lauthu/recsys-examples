@@ -446,7 +446,8 @@ VEDANTJH2_ABLATION_CASES = [
     (DENSE_HEAD, {"vedantjh2.exact_normalizer": 0}, "compact trie output head ran"),
     (DENSE_HEAD, {**NO_TRIE_HEAD, "vedantjh2.device_history": 3}, "device history"),
     (SHARED_GRAPHS, {}, None),
-    (SHARED_GRAPHS, {"forward.decode.graph": 6, "forward.decode.eager": 2}, "replayed"),
+    (SHARED_GRAPHS, {"forward.decode.graph": 6, "forward.decode.eager": 2}, None),
+    (SHARED_GRAPHS, {"forward.decode.graph": 0, "forward.decode.eager": 8}, "replayed"),
 ]
 
 

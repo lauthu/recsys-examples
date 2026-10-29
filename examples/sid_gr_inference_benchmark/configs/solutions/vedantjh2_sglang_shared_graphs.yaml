@@ -2,7 +2,9 @@
 # at b5706db99 (#451). The next commit, 249cdc36f (#457), made that decode eager
 # to support runtime beam widths, as vedantjh2_sglang.yaml runs it. b5706db99
 # captures the graphs only with the trie output head and for one beam width, set
-# below, so this solution needs --catalog and a scenario with that beam width.
+# below, so this solution needs --catalog and a scenario with that beam width. It
+# replays them only for decode batches whose requests are all at one decode step;
+# other batches decode eagerly, as requests drift apart under load.
 # Prefill runs with FA4. Loaded into bench.config.Solution.
 
 engine: vedantjh2-sglang
@@ -19,8 +21,8 @@ env:
   # Shares the context's attention across beams, in FlashInfer decode.
   SGLANG_BEAM_SHARED_CONTEXT_ATTENTION: "true"
   # The beam width the decode graphs are captured for (the fork's default is
-  # 2000). It must equal the scenario's workload.beam_width, and the run checks
-  # that every decode forward replayed a graph.
+  # 2000). It must equal the scenario's workload.beam_width; the run checks that
+  # decode replayed graphs, and the report says how many forwards did.
   SGLANG_BEAM_SHARED_CONTEXT_WIDTH: "256"
   # Scores normalized over the full vocabulary, as in public SGLang; "true" makes
   # the trie output head normalize over the active SID codebook only.

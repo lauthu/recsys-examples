@@ -336,10 +336,10 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
             if counters["vedantjh2.device_history"] != requests:
                 problems.append("not every request finalized beams with device history")
         if shared and self.shared_graphs(config.solution.env):
-            if decode <= 0 or counters["forward.decode.graph"] != decode:
-                problems.append(
-                    "not every decode forward replayed a shared-context CUDA graph"
-                )
+            # b5706db99 replays a graph only for a decode batch whose requests
+            # are all at one decode step; other batches decode eagerly.
+            if counters["forward.decode.graph"] <= 0:
+                problems.append("no decode forward replayed a shared-context CUDA graph")
         elif shared and (
             counters["forward.decode.graph"]
             or counters["vedantjh2.shared_attention"] < counters["forward.decode.eager"]
