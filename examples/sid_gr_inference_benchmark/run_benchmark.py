@@ -201,8 +201,13 @@ def prepare(args, run, model_config, workload_rows):
             if adapter.model_view:  # links to /model-source plus the native file
                 directory = work / "model"
                 directory.mkdir()
+                overrides = adapter.model_config_overrides(run.source)
                 for item in args.model.iterdir():
-                    if item.name != adapter.catalog_file:
+                    if item.name == adapter.catalog_file:
+                        continue
+                    if item.name == "config.json" and overrides:
+                        write_json(directory / item.name, read_json(item) | overrides)
+                    else:
                         (directory / item.name).symlink_to(f"/model-source/{item.name}")
             (directory / adapter.catalog_file).write_bytes(native)
     write_json(work / "workload.json", workload_rows)

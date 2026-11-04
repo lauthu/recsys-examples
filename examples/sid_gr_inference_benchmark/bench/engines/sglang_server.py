@@ -61,6 +61,23 @@ COUNTERS = """forward.prefill.graph forward.prefill.eager forward.decode.graph
     vedantjh2.exact_normalizer vedantjh2.device_history vedantjh2.shared_attention"""
 
 
+def shared_attention_target():
+    """The vedantjh2 fork's shared-context attention call, once per layer of an
+    eager all-beam decode forward: the Triton kernel's wrapper on trie-head, and
+    the module's forward, which its FlashInfer subclass calls, on the upstream
+    branch (sgl-project/sglang#44349), where the kernel module is gone."""
+    import importlib.util
+
+    kernel = "sglang.srt.beam_search.shared_context_attention_kernel"
+    try:
+        found = "shared_context" in FEATURES and importlib.util.find_spec(kernel)
+    except ModuleNotFoundError:  # an engine without the beam_search package
+        found = False
+    if found:
+        return f"{kernel}:shared_context_attention"
+    return "sglang.srt.beam_search.shared_context_attention:forward"
+
+
 # ---- every difference from the native server ------------------------------
 def patches():
     """Scheduler-process patches, installed before SGLang builds the Scheduler."""
@@ -114,8 +131,7 @@ def patches():
             needs="native_beam",
         ),
         Patch(
-            "sglang.srt.beam_search.shared_context_attention_kernel"
-            ":shared_context_attention",
+            shared_attention_target(),
             section("shared_context_attention", counter="vedantjh2.shared_attention"),
             "counts shared-context attention calls; NVTX section when profiling",
             needs="shared_context",

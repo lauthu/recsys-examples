@@ -66,6 +66,11 @@ class Adapter:
         `model` is the scenario's Model."""
         raise NotImplementedError
 
+    def model_config_overrides(self, source):
+        """Keys the model view's config.json gets on top of the checkpoint's, for
+        the engine checkout at `source` (only with model_view and a catalog)."""
+        return {}
+
     def overlaps_steps(self, solution):
         """Whether the engine launches a step before the previous one's results
         are processed (SGLang's overlap scheduler); then steps cannot be told

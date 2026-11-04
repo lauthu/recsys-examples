@@ -10,6 +10,7 @@ import math
 import pickle
 import struct
 import sys
+from pathlib import Path
 
 from bench.common import call, fail
 from bench.engines.adapter import Adapter, sum_counters
@@ -17,6 +18,13 @@ from bench.engines.adapter import Adapter, sum_counters
 TRIE_HEAD_FILE = "trie_output_head.safetensors"
 SHARED = "SGLANG_BEAM_SHARED_CONTEXT_ATTENTION"
 TOPK = "SGLANG_BEAM_TRIE_TOPK_LOGPROB"  # "true": normalize over the codebook only
+# The same two switches as renamed on vedantjh2's upstream branch
+# (sgl-project/sglang#44349, feat/trie-head-shared-attention).
+SHARED_ENABLE = "SGLANG_ENABLE_BEAM_SHARED_CONTEXT_ATTENTION"
+TOPK_OPT = "SGLANG_OPT_BEAM_TRIE_TOPK_LOGPROB"
+# That branch loads the trie output head only if config.json sets this key.
+TRIE_HEAD_KEY = "beam_trie_output_head"
+TRIE_CONFIG = "python/sglang/srt/beam_search/trie_config.py"
 # The beam width b5706db99 captures shared-context decode graphs for
 # (configs/solutions/vedantjh2_sglang_shared_graphs.yaml)
 SHARED_WIDTH = "SGLANG_BEAM_SHARED_CONTEXT_WIDTH"
@@ -245,7 +253,7 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
             fail(
                 f"vedantjh2-sglang uses the native beam_width API; remove {sorted(legacy)}"
             )
-        for name in (SHARED, TOPK, DENSE):
+        for name in (SHARED, TOPK, DENSE, SHARED_ENABLE, TOPK_OPT):
             if solution.env.get(name, "false") not in ("true", "false"):
                 fail(f'{name} must be "true" or "false"')
         width = solution.env.get(SHARED_WIDTH)
@@ -282,8 +290,14 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
             vocab_size=vocab_size,
         )
 
+    def model_config_overrides(self, source):
+        """The trie head opt-in, for a checkout whose trie_config.py declares it."""
+        trie_config = Path(source) / TRIE_CONFIG
+        declared = trie_config.is_file() and f'"{TRIE_HEAD_KEY}"' in trie_config.read_text()
+        return {TRIE_HEAD_KEY: True} if declared else {}
+
     def shared(self, env):
-        return env.get(SHARED, "false") == "true"
+        return "true" in (env.get(SHARED, "false"), env.get(SHARED_ENABLE, "false"))
 
     def shared_graphs(self, env):
         return SHARED_WIDTH in env
@@ -292,7 +306,7 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
         return env.get(DENSE, "false") == "true"
 
     def codebook_normalized(self, env):
-        return env.get(TOPK, "false") == "true"
+        return "true" in (env.get(TOPK, "false"), env.get(TOPK_OPT, "false"))
 
     def check_counters(self, config, counters, requests, runtime):
         """Every measured request must take the path that was requested: the

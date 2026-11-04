@@ -720,3 +720,22 @@ def test_a_load_profile_follows_with_several_levels_unless_steps_overlap():
     )  # one level: nothing to load
     assert "load_profile" not in runner.run_phases(levels, run("sglang"))  # overlap on
     assert runner.run_phases(levels, run("sid-gr"))[-1] == "load_profile"
+
+
+def test_vedantjh2_upstream_branch_names_and_trie_head_opt_in(tmp_path):
+    """sgl-project/sglang#44349 renames the shared-attention and top-k switches
+    and loads the trie head only if config.json opts in; trie-head does neither."""
+    adapter = engines.get("vedantjh2-sglang")
+    assert adapter.shared({"SGLANG_ENABLE_BEAM_SHARED_CONTEXT_ATTENTION": "true"})
+    assert adapter.shared({"SGLANG_BEAM_SHARED_CONTEXT_ATTENTION": "true"})
+    assert not adapter.shared({"SGLANG_ENABLE_BEAM_SHARED_CONTEXT_ATTENTION": "false"})
+    assert adapter.codebook_normalized({"SGLANG_OPT_BEAM_TRIE_TOPK_LOGPROB": "true"})
+    assert not adapter.codebook_normalized({})
+    trie_config = tmp_path / "python/sglang/srt/beam_search/trie_config.py"
+    trie_config.parent.mkdir(parents=True)
+    trie_config.write_text("def load(): pass\n")
+    assert adapter.model_config_overrides(tmp_path) == {}
+    trie_config.write_text('TRIE_OUTPUT_HEAD_CONFIG_KEY = "beam_trie_output_head"\n')
+    assert adapter.model_config_overrides(tmp_path) == {"beam_trie_output_head": True}
+    assert engines.get("sglang").model_config_overrides(tmp_path) == {}
+

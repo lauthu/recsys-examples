@@ -102,11 +102,11 @@ def test_latency_runs_patch_only_counters_step_times_and_routes():
     ]
     assert always(sglang_server, "sglang-beam-search-new") == steps
     assert always(sglang_server, "sglang") == [*steps, "BeamGroup.finalize"]
-    assert always(sglang_server, "vedantjh2-sglang") == [
-        *steps,
-        "BeamGroup.finalize",
-        "shared_context_attention",
-    ]
+    vedantjh2 = always(sglang_server, "vedantjh2-sglang")
+    assert vedantjh2[:-1] == [*steps, "BeamGroup.finalize"]
+    # Shared-context attention: the kernel wrapper on trie-head, the module's
+    # forward on the upstream branch (sgl-project/sglang#44349).
+    assert vedantjh2[-1] in ("shared_context_attention", "forward")
     sid_gr = [
         "GRHTTPServingAdapter._dispatch",
         "GRHTTPServingAdapter._handle_sglang_generate",
