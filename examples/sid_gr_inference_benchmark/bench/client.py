@@ -158,11 +158,12 @@ def timeline(measured, timed, runtime, output_tokens):
     return phases, level_steps
 
 
-def check(result, workload, vocab_size, tolerance=0.0):
+def check(result, workload, vocab_size, tolerance=0.0, width=None):
     """Beam count, tokens and scores; a beam's score may exceed the one before it
     by at most `tolerance` (the adapter's score_order_tolerance)."""
-    if len(result) != workload.beam_width:
-        raise ValueError(f"{len(result)} beams, expected {workload.beam_width}")
+    width = workload.beam_width if width is None else width
+    if len(result) != width:
+        raise ValueError(f"{len(result)} beams, expected {width}")
     for tokens, score in result:
         if len(tokens) != workload.output_tokens or any(
             type(t) is not int or not 0 <= t < vocab_size for t in tokens
@@ -208,7 +209,13 @@ def machine():
 def validate(adapter, config, row, response, paths):
     """Check one response; with a catalog, every beam must be a catalog item."""
     result = adapter.beams(response, row["request_id"])
-    check(result, config.workload, config.vocab_size, adapter.score_order_tolerance)
+    check(
+        result,
+        config.workload,
+        config.vocab_size,
+        adapter.score_order_tolerance,
+        width=config.workload.width_of(row["request_id"]),
+    )
     if paths is not None and catalog.outside(result, paths):
         raise ValueError(f"{row['request_id']}: returned beams outside the catalog")
     return result
@@ -339,7 +346,9 @@ def run(config, name, profile, work=Path("/work")):
         result.update(runtime=after, counters=counters, catalog_beams=None)
         result.update(config=server_config, server_command=argv)
         if paths is not None:
-            beams = count * len(order) * workload.beam_width
+            beams = sum(
+                workload.width_of(rid) for level in outputs.values() for rid in level
+            )
             result["catalog_beams"] = beams
     finally:
         stop(process, pid, profile)

@@ -28,6 +28,8 @@ TRIE_CONFIG = "python/sglang/srt/beam_search/trie_config.py"
 # The beam width b5706db99 captures shared-context decode graphs for
 # (configs/solutions/vedantjh2_sglang_shared_graphs.yaml)
 SHARED_WIDTH = "SGLANG_BEAM_SHARED_CONTEXT_WIDTH"
+# "1": shared-context decode graphs for any widths, padded to captured row counts.
+GRAPH_LEVEL = "SGLANG_BEAM_DECODE_GRAPH_LEVEL"
 DENSE = "SGLANG_BEAM_TRIE_DENSE_HEAD"  # "true": the trie masks the dense LM head
 # Image recipe of the SGLang dev branches, which images/build.sh builds from source.
 FROM_SOURCE = (
@@ -102,11 +104,12 @@ class SGLangAdapter(Adapter):
         )
 
     def payload(self, row, workload):
+        width = workload.width_of(row["request_id"])
         params = {
-            "n": workload.beam_width,
+            "n": width,
             "max_new_tokens": workload.output_tokens,
             "ignore_eos": True,
-            **self.sampling(workload),
+            **self.sampling(workload, width),
         }
         return {
             "input_ids": row["input_ids"],
@@ -115,7 +118,7 @@ class SGLangAdapter(Adapter):
             "sampling_params": params,
         }
 
-    def sampling(self, workload):
+    def sampling(self, workload, width):
         return {}
 
     def beams(self, response, rid):
@@ -210,7 +213,7 @@ class BeamSearchNewAdapter(SGLangAdapter):
             protocol=4,
         )
 
-    def sampling(self, workload):
+    def sampling(self, workload, width):
         return {"use_beam_search": True}
 
 
@@ -219,8 +222,8 @@ class NativeSGLangAdapter(SGLangAdapter):
 
     features = frozenset({"native_beam"})  # BeamCoordinator and BeamGroup
 
-    def sampling(self, workload):
-        return {"beam_width": workload.beam_width}
+    def sampling(self, workload, width):
+        return {"beam_width": width}
 
     def check_counters(self, config, counters, requests, runtime):
         # Scores are the mean log-probability times the length only at penalty 1.
@@ -256,6 +259,20 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
         for name in (SHARED, TOPK, DENSE, SHARED_ENABLE, TOPK_OPT):
             if solution.env.get(name, "false") not in ("true", "false"):
                 fail(f'{name} must be "true" or "false"')
+        level = solution.env.get(GRAPH_LEVEL, "0")
+        if level not in ("0", "1"):
+            fail(f'{GRAPH_LEVEL} must be "0" or "1"')
+        if level == "1" and (
+            SHARED_WIDTH in solution.env
+            or not self.shared(solution.env)
+            or scenario.catalog is None
+        ):
+            fail(
+                f"{GRAPH_LEVEL} 1 replaces {SHARED_WIDTH} and needs shared-context "
+                "attention and a catalog"
+            )
+        if scenario.workload.beam_widths is not None and SHARED_WIDTH in solution.env:
+            fail(f"{SHARED_WIDTH} graphs serve one width; use {GRAPH_LEVEL} 1 or eager")
         width = solution.env.get(SHARED_WIDTH)
         if width is not None and (
             not self.shared(solution.env)
@@ -300,7 +317,15 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
         return "true" in (env.get(SHARED, "false"), env.get(SHARED_ENABLE, "false"))
 
     def shared_graphs(self, env):
-        return SHARED_WIDTH in env
+        return SHARED_WIDTH in env or env.get(GRAPH_LEVEL, "0") != "0"
+
+    def server_args(self, config, port):
+        args = super().server_args(config, port)
+        if config.solution.env.get(GRAPH_LEVEL, "0") != "0":
+            args["cuda_graph_bs_decode"] = padded_row_counts(
+                max(config.workload.levels) * config.workload.beam_width
+            )
+        return args
 
     def dense_head(self, env):
         return env.get(DENSE, "false") == "true"
@@ -391,6 +416,15 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
                 f"{text}; shared-context attention {state}",
             )
         ]
+
+
+def padded_row_counts(max_rows):
+    """Decode graph sizes for any split of rows: SGLang's dense list up to 512, then
+    each about 12.5% larger than the last, rounded to 16 rows."""
+    sizes = [1, 2, 4, 8, 12, *range(16, 257, 8), *range(272, 513, 16)]
+    while sizes[-1] < max_rows:
+        sizes.append(-(-sizes[-1] * 9 // 8 // 16) * 16)
+    return [s for s in sizes if s < max_rows] + [max_rows]
 
 
 def trie_output_head(paths, *, token_start, codebook_size, vocab_size):
