@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 import dataclasses
+import gc
 import json
 import os
 import socket
@@ -70,6 +71,8 @@ class Handler(BaseHTTPRequestHandler):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"null")
         if self.path in ("/start_profile", "/stop_profile"):
             return self.reply("Start profiling.\\n")
+        if self.path == "/freeze_gc":
+            return self.reply("Garbage collection frozen.\\n")
         if self.path.startswith("/pilot/profile/"):
             return self.reply({"capturing": self.path.endswith("start")})
         started = time.perf_counter_ns()
@@ -150,6 +153,20 @@ def run_fake(
     finally:
         os.sched_setaffinity(0, cpus)  # the client pinned this process
     return read_json(tmp_path / name / "result.json")
+
+
+def test_the_client_gc_does_not_run_while_requests_are_timed(tmp_path, monkeypatch):
+    real, enabled = client.send_all, []
+
+    def send_all(*args, **kwargs):
+        enabled.append(gc.isenabled())
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(client, "send_all", send_all)
+    result = run_fake(tmp_path, monkeypatch)
+    # The warmups, then the measured requests; the GC runs again after timing.
+    assert enabled == [True, False] and gc.isenabled()
+    assert result["server_gc_frozen"] is False  # SID-GR has no GC to freeze
 
 
 def test_a_round_measures_checks_and_counts(tmp_path, monkeypatch):
@@ -361,6 +378,32 @@ def test_profile_control_accepts_sglang_plain_text(tmp_path):
     finally:
         server.kill()
         server.wait()
+
+
+@pytest.mark.parametrize(
+    "answer, frozen",
+    [(None, True), ("HTTP 404 b'Not Found'", False), ("HTTP 500 b'boom'", None)],
+)
+def test_sglang_server_gc_is_frozen_once_ready(monkeypatch, answer, frozen):
+    """SGLang's own startup freeze fails under skip_server_warmup, so the client
+    posts /freeze_gc; only a server without the endpoint may skip it."""
+    sent = []
+
+    def call(port, method, path, body=None, timeout=60, text=False):
+        sent.append((method, path))
+        if answer is not None:
+            raise RuntimeError(f"{method} {path}: {answer}")
+        return b"Garbage collection frozen.\n"
+
+    monkeypatch.setattr("bench.engines.sglang.call", call)
+    adapter = engines.get("vedantjh2-sglang")
+    if frozen is None:
+        with pytest.raises(RuntimeError, match="HTTP 500"):
+            adapter.freeze_gc(8000)
+    else:
+        assert adapter.freeze_gc(8000) is frozen
+    assert sent == [("POST", "/freeze_gc")]
+    assert engines.get("sid-gr").freeze_gc(8000) is False
 
 
 def test_sglang_scores_are_converted_to_cumulative_logprob():

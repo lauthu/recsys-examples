@@ -19,6 +19,7 @@ engine step.
 """
 
 import argparse
+import gc
 import http.client
 import math
 import os
@@ -299,6 +300,7 @@ def run(config, name, profile, work=Path("/work")):
         process = subprocess.Popen(argv, start_new_session=True, **options)
     try:
         wait_ready(process, port, adapter.ready)
+        result["server_gc_frozen"] = adapter.freeze_gc(port)
         os.sched_setaffinity(0, config.resources.client_cpus)  # threads inherit it
         counters, outputs = {}, {}
         for concurrency in order:
@@ -314,11 +316,18 @@ def run(config, name, profile, work=Path("/work")):
             before = call(port, "GET", "/pilot/runtime")
             pid = before["pid"]
             check_server(adapter, config, port, before)
+            # A collection in this process pauses every request in flight, so none
+            # runs while they are timed: wide-beam replies hold many objects.
+            gc.collect()
             if profile:
                 adapter.profile(port, start=True)
-            first = time.perf_counter()
-            timed = send_all(port, adapter, measured, workload, concurrency)
-            duration = time.perf_counter() - first
+            gc.disable()
+            try:
+                first = time.perf_counter()
+                timed = send_all(port, adapter, measured, workload, concurrency)
+                duration = time.perf_counter() - first
+            finally:
+                gc.enable()
             if profile:
                 adapter.profile(port, start=False)
             after = call(port, "GET", "/pilot/runtime")

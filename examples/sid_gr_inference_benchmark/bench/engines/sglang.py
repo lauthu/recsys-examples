@@ -94,6 +94,19 @@ class SGLangAdapter(Adapter):
             "max_running_requests": top * (workload.beam_width + 1),
         }
 
+    def freeze_gc(self, port):
+        """SGLang freezes its GC after the server warmup. With skip_server_warmup it
+        posts /freeze_gc to itself before it listens, the call fails, and the GC
+        stays unfrozen (lauthu/sglang#6 fixes this in the server). Full collections
+        then stalled 4.4% of replies by ~350 ms in 2,000-beam runs."""
+        try:
+            call(port, "POST", "/freeze_gc", text=True)
+        except RuntimeError as exc:
+            if "HTTP 404" in str(exc):  # an SGLang without the endpoint
+                return False
+            raise
+        return True
+
     def profile(self, port, start):
         # Native endpoints answer with plain text.
         body = {"activities": ["CUDA_PROFILER"]} if start else None
