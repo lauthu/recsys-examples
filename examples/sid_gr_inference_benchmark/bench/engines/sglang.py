@@ -408,8 +408,10 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
         else:
             text = "off: no catalog"
         state = "on" if self.shared(solution.env) else "off"
-        if self.shared_graphs(solution.env):
+        if SHARED_WIDTH in solution.env:
             state += f" in CUDA graphs at width {solution.env[SHARED_WIDTH]}"
+        elif self.shared_graphs(solution.env):
+            state += " in CUDA graphs for any widths (padded row counts)"
         return [
             (
                 "Trie output head (observed)",
