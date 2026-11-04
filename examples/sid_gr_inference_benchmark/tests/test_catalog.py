@@ -24,9 +24,13 @@ def jsonl(rows, newline="\n"):
     return newline.join(json.dumps(row) for row in rows).encode()
 
 
-def parse(data, beam_width=4, vocab_size=5000):
+def parse(data, beam_width=4, vocab_size=5000, frontier="first"):
     return catalog.parse(
-        data, output_tokens=3, beam_width=beam_width, vocab_size=vocab_size
+        data,
+        output_tokens=3,
+        beam_width=beam_width,
+        vocab_size=vocab_size,
+        frontier=frontier,
     )
 
 
@@ -74,6 +78,19 @@ def test_parse_needs_beam_width_first_tokens():
     rows = [{"item_id": f"item-{i}", "token_ids": p} for i, p in enumerate(PATHS)]
     with pytest.raises(ValueError, match="distinct first tokens"):
         parse(jsonl(rows), beam_width=5)
+
+
+def test_trie_frontier_admits_widths_past_the_first_level():
+    """An engine that refills beams after the first step needs beam_width
+    distinct prefixes from length 2 on, not distinct first tokens."""
+    rows = [{"item_id": f"item-{i}", "token_ids": p} for i, p in enumerate(PATHS)]
+    first = len({p[0] for p in PATHS})
+    second = len({tuple(p[:2]) for p in PATHS})
+    assert first < second
+    paths, _ = parse(jsonl(rows), beam_width=second, frontier="trie")
+    assert len(paths) == len(PATHS)
+    with pytest.raises(ValueError, match="distinct prefixes of length 2"):
+        parse(jsonl(rows), beam_width=second + 1, frontier="trie")
 
 
 def test_sglang_trie_contains_every_path():

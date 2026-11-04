@@ -18,13 +18,16 @@ import json
 import random
 
 
-def parse(data, *, output_tokens, beam_width, vocab_size):
+def parse(data, *, output_tokens, beam_width, vocab_size, frontier="first"):
     """Return ({token path: item_id}, identity) or raise ValueError.
 
     Line handling matches SID-GR's loader (universal newlines, blank lines
     skipped, optional "metadata" must be an object), so a catalog accepted here
-    is accepted by every engine. Paths must have exactly output_tokens tokens,
-    and at least beam_width distinct first tokens keep every beam alive.
+    is accepted by every engine. Paths must have exactly output_tokens tokens.
+    frontier "first": at least beam_width distinct first tokens keep every beam
+    alive. "trie": at least beam_width distinct prefixes of every length from 2
+    on, so the beams refill after the first step (an engine's adapter says
+    which it supports).
     """
     paths = {}
     item_ids = set()
@@ -61,11 +64,21 @@ def parse(data, *, output_tokens, beam_width, vocab_size):
         paths[tuple(tokens)] = item_id
         item_ids.add(item_id)
     first_tokens = len({path[0] for path in paths})
-    if first_tokens < beam_width:
+    if frontier == "first" and first_tokens < beam_width:
         raise ValueError(
             f"catalog has {first_tokens} distinct first tokens; "
             f"beam width {beam_width} needs at least that many"
         )
+    if frontier == "trie":
+        for length in range(2, output_tokens + 1):
+            prefixes = len({path[:length] for path in paths})
+            if prefixes < beam_width:
+                raise ValueError(
+                    f"catalog has {prefixes} distinct prefixes of length {length}; "
+                    f"beam width {beam_width} needs at least that many"
+                )
+    elif frontier != "first":
+        raise ValueError(f"unknown catalog frontier {frontier!r}")
     return paths, {
         "sha256": hashlib.sha256(data).hexdigest(),
         "items": len(paths),

@@ -247,6 +247,9 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
     features = NativeSGLangAdapter.features | {"trie_head", "shared_context"}
     model_view = True
     catalog_file = TRIE_HEAD_FILE
+    # The fork admits widths up to its trie frontier, the smallest count of
+    # distinct prefixes after the first (BeamCoordinator.validate_and_init).
+    catalog_frontier = "trie"
 
     def validate(self, solution, scenario):
         super().validate(solution, scenario)

@@ -162,9 +162,9 @@ def run_container(argv, name, log):
         fail(f"container exited with {code.returncode}; see {log} and {server_log}")
 
 
-def parse_catalog(args, scenario, vocab):
+def parse_catalog(args, scenario, vocab, frontier="first"):
     """(bytes, token paths, identity) of the --catalog file, checked against the
-    workload."""
+    workload and the engine's catalog frontier."""
     workload = scenario.workload
     data = args.catalog.read_bytes()
     paths, info = catalog.parse(
@@ -172,6 +172,7 @@ def parse_catalog(args, scenario, vocab):
         output_tokens=workload.output_tokens,
         beam_width=workload.beam_width,
         vocab_size=vocab,
+        frontier=frontier,
     )
     return data, paths, {**info, "name": args.catalog.name}
 
@@ -193,7 +194,9 @@ def prepare(args, run, model_config, workload_rows):
     vocab = model_config["vocab_size"]
     info = None
     if args.catalog:
-        data, paths, info = parse_catalog(args, run.scenario, vocab)
+        data, paths, info = parse_catalog(
+            args, run.scenario, vocab, adapter.catalog_frontier
+        )
         (work / "catalog.jsonl").write_bytes(data)
         if adapter.catalog_file:
             native = adapter.convert_catalog(paths, run.scenario.model, vocab)
@@ -347,7 +350,12 @@ def main(argv=None):
     if args.dry_run:
         vocab, items = model_config["vocab_size"], None
         if args.catalog:
-            items = parse_catalog(args, scenario, vocab)[2]["items"]
+            strictest = (
+                "trie"
+                if all(run.adapter.catalog_frontier == "trie" for run in runs)
+                else "first"
+            )
+            items = parse_catalog(args, scenario, vocab, strictest)[2]["items"]
         for run in runs:
             added = added_settings(run, run_config(args, run, vocab, items))
             print(f"# {run.name}: added to the solution's settings (PORT is per run)")

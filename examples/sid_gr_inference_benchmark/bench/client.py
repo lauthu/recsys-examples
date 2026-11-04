@@ -276,7 +276,12 @@ def run(config, name, profile, work=Path("/work")):
         shape = dict(
             output_tokens=workload.output_tokens, beam_width=workload.beam_width
         )
-        paths, _ = catalog.parse(data, **shape, vocab_size=config.vocab_size)
+        paths, _ = catalog.parse(
+            data,
+            **shape,
+            vocab_size=config.vocab_size,
+            frontier=adapter.catalog_frontier,
+        )
     order = level_order(workload.levels, name, load)
     result = {"run": name, "profile": profile, "order": order, "levels": []}
     result.update(machine())
