@@ -377,10 +377,15 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
                 )
             if counters["vedantjh2.device_history"] != requests:
                 problems.append("not every request finalized beams with device history")
+        # Under mixed widths, fixed-width graphs serve only steps whose requests
+        # all have that width, which a run need not contain.
+        width_graphs_optional = (
+            SHARED_WIDTH in config.solution.env and config.workload.beam_widths
+        )
         if shared and self.shared_graphs(config.solution.env):
             # b5706db99 replays a graph only for a decode batch whose requests
             # are all at one decode step; other batches decode eagerly.
-            if counters["forward.decode.graph"] <= 0:
+            if counters["forward.decode.graph"] <= 0 and not width_graphs_optional:
                 problems.append("no decode forward replayed a shared-context CUDA graph")
         elif shared and counters["forward.decode.graph"]:
             problems.append(

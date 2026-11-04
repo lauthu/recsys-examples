@@ -474,6 +474,34 @@ VEDANTJH2_ABLATION_CASES = [
 ]
 
 
+@pytest.mark.parametrize("replays", [0, 1])
+def test_vedantjh2_mixed_widths_may_skip_fixed_width_graphs(replays):
+    """With mixed widths, fixed-width graphs serve only steps whose requests all
+    have that width; eager steps must still run shared-context attention."""
+    counters = {
+        "forward.decode.graph": replays,
+        "forward.decode.eager": 8 - replays,
+        "vedantjh2.compact_decode": 8,
+        "vedantjh2.exact_normalizer": 8,
+        "vedantjh2.device_history": 4,
+        "vedantjh2.shared_attention": 28 * (8 - replays),
+    }
+    workload = dataclasses.replace(WORKLOAD, beam_widths=[2, 4])
+    env = SHARED_GRAPHS
+    config = run_config(
+        "vedantjh2-sglang", env=env, workload=workload, catalog_items=256
+    )
+    check = engines.get("vedantjh2-sglang").check_counters
+    check(config, counters, 4, {"length_penalty": 1.0})
+    no_shared = {**counters, "vedantjh2.shared_attention": 0}
+    with pytest.raises(RuntimeError, match="every eager decode forward"):
+        check(config, no_shared, 4, {"length_penalty": 1.0})
+    fixed = run_config("vedantjh2-sglang", env=env, catalog_items=256)
+    if not replays:
+        with pytest.raises(RuntimeError, match="no decode forward replayed"):
+            check(fixed, counters, 4, {"length_penalty": 1.0})
+
+
 @pytest.mark.parametrize("env, changes, message", VEDANTJH2_ABLATION_CASES)
 def test_vedantjh2_dense_head_and_shared_context_graph_checks(env, changes, message):
     counters = {
