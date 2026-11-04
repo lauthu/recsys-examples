@@ -26,7 +26,9 @@ TOPK_OPT = "SGLANG_OPT_BEAM_TRIE_TOPK_LOGPROB"
 TRIE_HEAD_KEY = "beam_trie_output_head"
 TRIE_CONFIG = "python/sglang/srt/beam_search/trie_config.py"
 # The beam width b5706db99 captures shared-context decode graphs for
-# (configs/solutions/vedantjh2_sglang_shared_graphs.yaml)
+# (configs/solutions/vedantjh2_sglang_shared_graphs.yaml). Unset, the engine's
+# default applies (2000 on d3172ff5e): graphs at every captured row count it
+# divides. With mixed widths, only steps whose requests all have it replay them.
 SHARED_WIDTH = "SGLANG_BEAM_SHARED_CONTEXT_WIDTH"
 # "1": shared-context decode graphs for any widths, padded to captured row counts.
 GRAPH_LEVEL = "SGLANG_BEAM_DECODE_GRAPH_LEVEL"
@@ -274,8 +276,6 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
                 f"{GRAPH_LEVEL} 1 replaces {SHARED_WIDTH} and needs shared-context "
                 "attention and a catalog"
             )
-        if scenario.workload.beam_widths is not None and SHARED_WIDTH in solution.env:
-            fail(f"{SHARED_WIDTH} graphs serve one width; use {GRAPH_LEVEL} 1 or eager")
         width = solution.env.get(SHARED_WIDTH)
         if width is not None and (
             not self.shared(solution.env)
@@ -382,12 +382,17 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
             # are all at one decode step; other batches decode eagerly.
             if counters["forward.decode.graph"] <= 0:
                 problems.append("no decode forward replayed a shared-context CUDA graph")
-        elif shared and (
-            counters["forward.decode.graph"]
-            or counters["vedantjh2.shared_attention"] < counters["forward.decode.eager"]
+        elif shared and counters["forward.decode.graph"]:
+            problems.append(
+                f"decode forwards replayed CUDA graphs although {SHARED_WIDTH} is "
+                "unset: the engine's default width divides a captured row count; "
+                "set it"
+            )
+        if shared and (
+            counters["vedantjh2.shared_attention"] < counters["forward.decode.eager"]
         ):
             problems.append(
-                "shared-context attention did not run in every decode forward"
+                "shared-context attention did not run in every eager decode forward"
             )
         if not shared and counters["vedantjh2.shared_attention"]:
             problems.append("shared-context attention ran although it is disabled")

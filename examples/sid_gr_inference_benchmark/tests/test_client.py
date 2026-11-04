@@ -383,7 +383,17 @@ VEDANTJH2_CASES = [
         },
         None,
     ),
-    ("true", {"vedantjh2.shared_attention": 224}, "shared-context"),
+    # Unset, the engine's default width can still capture graphs.
+    ("true", {"vedantjh2.shared_attention": 224}, "replayed CUDA graphs although"),
+    (
+        "true",
+        {
+            "forward.decode.graph": 0,
+            "forward.decode.eager": 8,
+            "vedantjh2.shared_attention": 7,
+        },
+        "every eager decode forward",
+    ),
     ("false", {"vedantjh2.shared_attention": 1}, "disabled"),
     ("false", {"vedantjh2.exact_normalizer": 7}, "normalizer"),
     ("false", {"vedantjh2.device_history": 3}, "device history"),
@@ -446,7 +456,20 @@ VEDANTJH2_ABLATION_CASES = [
     (DENSE_HEAD, {"vedantjh2.exact_normalizer": 0}, "compact trie output head ran"),
     (DENSE_HEAD, {**NO_TRIE_HEAD, "vedantjh2.device_history": 3}, "device history"),
     (SHARED_GRAPHS, {}, None),
-    (SHARED_GRAPHS, {"forward.decode.graph": 6, "forward.decode.eager": 2}, None),
+    (
+        SHARED_GRAPHS,
+        {
+            "forward.decode.graph": 6,
+            "forward.decode.eager": 2,
+            "vedantjh2.shared_attention": 56,
+        },
+        None,
+    ),
+    (
+        SHARED_GRAPHS,
+        {"forward.decode.graph": 6, "forward.decode.eager": 2},
+        "every eager decode forward",
+    ),
     (SHARED_GRAPHS, {"forward.decode.graph": 0, "forward.decode.eager": 8}, "replayed"),
 ]
 
