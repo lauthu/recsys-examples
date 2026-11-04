@@ -30,7 +30,8 @@ TRIE_CONFIG = "python/sglang/srt/beam_search/trie_config.py"
 # default applies (2000 on d3172ff5e): graphs at every captured row count it
 # divides. With mixed widths, only steps whose requests all have it replay them.
 SHARED_WIDTH = "SGLANG_BEAM_SHARED_CONTEXT_WIDTH"
-# "1": shared-context decode graphs for any widths, padded to captured row counts.
+# "2": shared-context decode graphs for any widths, padded to captured row counts.
+# The values are levels of beam-width support; 1 (one width per step) has no mode.
 GRAPH_LEVEL = "SGLANG_BEAM_DECODE_GRAPH_LEVEL"
 DENSE = "SGLANG_BEAM_TRIE_DENSE_HEAD"  # "true": the trie masks the dense LM head
 # Image recipe of the SGLang dev branches, which images/build.sh builds from source.
@@ -278,15 +279,15 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
             if solution.env.get(name, "false") not in ("true", "false"):
                 fail(f'{name} must be "true" or "false"')
         level = solution.env.get(GRAPH_LEVEL, "0")
-        if level not in ("0", "1"):
-            fail(f'{GRAPH_LEVEL} must be "0" or "1"')
-        if level == "1" and (
+        if level not in ("0", "2"):
+            fail(f'{GRAPH_LEVEL} must be "0" or "2"')
+        if level == "2" and (
             SHARED_WIDTH in solution.env
             or not self.shared(solution.env)
             or scenario.catalog is None
         ):
             fail(
-                f"{GRAPH_LEVEL} 1 replaces {SHARED_WIDTH} and needs shared-context "
+                f"{GRAPH_LEVEL} 2 replaces {SHARED_WIDTH} and needs shared-context "
                 "attention and a catalog"
             )
         width = solution.env.get(SHARED_WIDTH)
