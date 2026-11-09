@@ -30,9 +30,13 @@ TRIE_CONFIG = "python/sglang/srt/beam_search/trie_config.py"
 # default applies (2000 on d3172ff5e): graphs at every captured row count it
 # divides. With mixed widths, only steps whose requests all have it replay them.
 SHARED_WIDTH = "SGLANG_BEAM_SHARED_CONTEXT_WIDTH"
-# "2": shared-context decode graphs for any widths, padded to captured row counts.
+# "2": shared-context decode graphs for any widths, padded to captured row counts;
+# "3": also for steps that hold ordinary requests (beam width 1) next to beams.
 # The values are levels of beam-width support; 1 (one width per step) has no mode.
 GRAPH_LEVEL = "SGLANG_BEAM_DECODE_GRAPH_LEVEL"
+# Level 3 runs a step with beam and ordinary requests in a beam graph only up to
+# this many requests (the engine's default 64); larger steps take the ordinary path.
+MAX_MIXED = "SGLANG_BEAM_DECODE_GRAPH_MAX_MIXED_REQUESTS"
 DENSE = "SGLANG_BEAM_TRIE_DENSE_HEAD"  # "true": the trie masks the dense LM head
 # Image recipe of the SGLang dev branches, which images/build.sh builds from source.
 FROM_SOURCE = (
@@ -141,6 +145,8 @@ class SGLangAdapter(Adapter):
         meta = response["meta_info"]
         if meta.get("id") != rid:
             fail(f"response does not belong to {rid}")
+        if "beam_results" not in meta:  # an ordinary request: one unscored sequence
+            return [(response["output_ids"], 0.0)]
         result = []
         for beam in meta["beam_results"]:
             tokens, mean = beam["output_ids"], float(
@@ -177,6 +183,12 @@ class SGLangAdapter(Adapter):
                 else f"{rows:.1f} rows on average"
             )
             parts[-1] += f", {each}"
+        if mixed := counts["vedantjh2.mixed_decode"]:
+            parts.append(
+                f"decode with beam and ordinary requests: "
+                f"{counts['vedantjh2.mixed_graph']:,} of {mixed:,} forwards as "
+                "beam-graph replays"
+            )
         return "; ".join(parts)
 
 
@@ -237,9 +249,11 @@ class NativeSGLangAdapter(SGLangAdapter):
     """SGLang's native `beam_width` API: public SGLang and the vedantjh2 fork."""
 
     features = frozenset({"native_beam"})  # BeamCoordinator and BeamGroup
+    # beam_width 1 is no beam request in this API; such a request decodes greedily.
+    ordinary_at_width_one = True
 
     def sampling(self, workload, width):
-        return {"beam_width": width}
+        return {"beam_width": width} if width > 1 else {"temperature": 0.0}
 
     def check_counters(self, config, counters, requests, runtime):
         # Scores are the mean log-probability times the length only at penalty 1.
@@ -279,16 +293,16 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
             if solution.env.get(name, "false") not in ("true", "false"):
                 fail(f'{name} must be "true" or "false"')
         level = solution.env.get(GRAPH_LEVEL, "0")
-        if level not in ("0", "2"):
-            fail(f'{GRAPH_LEVEL} must be "0" or "2"')
-        if level == "2" and (
+        if level not in ("0", "2", "3"):
+            fail(f'{GRAPH_LEVEL} must be "0", "2" or "3"')
+        if level != "0" and (
             SHARED_WIDTH in solution.env
             or not self.shared(solution.env)
             or scenario.catalog is None
         ):
             fail(
-                f"{GRAPH_LEVEL} 2 replaces {SHARED_WIDTH} and needs shared-context "
-                "attention and a catalog"
+                f"{GRAPH_LEVEL} {level} replaces {SHARED_WIDTH} and needs "
+                "shared-context attention and a catalog"
             )
         width = solution.env.get(SHARED_WIDTH)
         if width is not None and (
@@ -377,7 +391,14 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
             if counters["vedantjh2.device_history"] != requests:
                 problems.append("not every request finalized beams with device history")
         else:
-            if decode <= 0 or counters["vedantjh2.compact_decode"] != decode:
+            # Ordinary requests decode on the dense LM head, alone or, below level
+            # 3, next to beam requests.
+            ordinary = self.ordinary_at_width_one and 1 in (
+                config.workload.beam_widths or ()
+            )
+            if ordinary:
+                problems += self.mixed_problems(config, counters)
+            elif decode <= 0 or counters["vedantjh2.compact_decode"] != decode:
                 problems.append(
                     "not every decode forward used the compact trie output head"
                 )
@@ -385,7 +406,8 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
                 problems.append(
                     f"the full-vocabulary normalizer ran although {TOPK} is true"
                 )
-            if not codebook and counters["vedantjh2.exact_normalizer"] != decode:
+            compact = counters["vedantjh2.compact_decode"] if ordinary else decode
+            if not codebook and counters["vedantjh2.exact_normalizer"] != compact:
                 problems.append(
                     "not every decode forward kept the full-vocabulary normalizer"
                 )
@@ -396,12 +418,32 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
         width_graphs_optional = (
             SHARED_WIDTH in config.solution.env and config.workload.beam_widths
         )
+        # Steps of ordinary requests alone replay the ordinary decode graph, and
+        # so do steps with beam and ordinary requests below level 3.
+        ordinary = self.ordinary_at_width_one and 1 in (
+            config.workload.beam_widths or ()
+        )
+        beam_replays = (
+            counters["vedantjh2.beam_graph"]
+            if ordinary
+            else counters["forward.decode.graph"]
+        )
+        beam_steps = (
+            counters["vedantjh2.beam_decode"]
+            - (
+                0
+                if config.solution.env.get(GRAPH_LEVEL) == "3"
+                else counters["vedantjh2.mixed_decode"]
+            )
+            if ordinary
+            else 1
+        )
         if shared and self.shared_graphs(config.solution.env):
             # b5706db99 replays a graph only for a decode batch whose requests
             # are all at one decode step; other batches decode eagerly.
-            if counters["forward.decode.graph"] <= 0 and not width_graphs_optional:
+            if beam_replays <= 0 < beam_steps and not width_graphs_optional:
                 problems.append("no decode forward replayed a shared-context CUDA graph")
-        elif shared and counters["forward.decode.graph"]:
+        elif shared and beam_replays:
             problems.append(
                 f"decode forwards replayed CUDA graphs although {SHARED_WIDTH} is "
                 "unset: the engine's default width divides a captured row count; "
@@ -417,6 +459,35 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
             problems.append("shared-context attention ran although it is disabled")
         if problems:
             raise RuntimeError("vedantjh2-sglang check failed: " + "; ".join(problems))
+
+    def mixed_problems(self, config, counters):
+        """With ordinary requests in the workload: every decode forward of beam
+        requests alone must use the compact trie output head; so must every one
+        with beam and ordinary requests at level 3 (up to its request cap), and
+        none below it."""
+        problems = []
+        mixed = counters["vedantjh2.mixed_decode"]
+        compact = counters["vedantjh2.compact_decode"]
+        mixed_compact = counters["vedantjh2.mixed_compact"]
+        if compact - mixed_compact != counters["vedantjh2.beam_decode"] - mixed:
+            problems.append(
+                "not every decode forward of beam requests alone used the compact "
+                "trie output head"
+            )
+        env = config.solution.env
+        if env.get(GRAPH_LEVEL, "0") == "3":
+            fits = max(config.workload.levels) <= int(env.get(MAX_MIXED, "64"))
+            if fits and mixed_compact != mixed:
+                problems.append(
+                    "not every decode forward with beam and ordinary requests used "
+                    f"the compact trie output head at {GRAPH_LEVEL} 3"
+                )
+        elif mixed_compact:
+            problems.append(
+                "decode forwards with beam and ordinary requests used the compact "
+                f"trie output head below {GRAPH_LEVEL} 3"
+            )
+        return problems
 
     def setup_rows(self, solution, catalog):
         if catalog:
@@ -437,6 +508,11 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
         state = "on" if self.shared(solution.env) else "off"
         if SHARED_WIDTH in solution.env:
             state += f" in CUDA graphs at width {solution.env[SHARED_WIDTH]}"
+        elif solution.env.get(GRAPH_LEVEL) == "3":
+            state += (
+                " in CUDA graphs for any widths and ordinary requests (padded row "
+                "counts)"
+            )
         elif self.shared_graphs(solution.env):
             state += " in CUDA graphs for any widths (padded row counts)"
         return [

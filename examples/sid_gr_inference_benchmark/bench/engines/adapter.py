@@ -51,6 +51,12 @@ class Adapter:
     # engine that orders near-tied beams by another key returns them slightly
     # out of score order.
     score_order_tolerance = 0.0
+    # Whether a request of beam width 1 is an ordinary request to this engine: it
+    # decodes greedily without the SID trie, so its tokens are not a catalog item.
+    ordinary_at_width_one = False
+
+    def is_ordinary(self, workload, request_id):
+        return self.ordinary_at_width_one and workload.width_of(request_id) == 1
 
     @property
     def catalog_source(self):
@@ -121,7 +127,8 @@ class Adapter:
         """Raise if the server is not running the mounted source."""
 
     def check_counters(self, config, counters, requests, runtime):
-        """Raise if the measured requests did not take the requested code path."""
+        """Raise if the measured requests did not take the requested code path;
+        `requests` counts the measured beam requests (all but ordinary ones)."""
 
     # ---- reports ---------------------------------------------------------
     def graph_usage(self, rounds):

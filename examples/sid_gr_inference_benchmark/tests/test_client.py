@@ -671,3 +671,103 @@ def test_a_step_may_end_after_the_handler_returned():
     assert phases["decode"] == [pytest.approx(5e-4)] and phases["return"] == [0.0]
     assert sum(ms for (ms,) in phases.values()) == pytest.approx(9.5e-4)
     assert steps[1][5] == pytest.approx(5e-4)  # the step keeps its own full time
+
+
+def test_vedantjh2_takes_width_one_as_an_ordinary_request():
+    """A width-1 request is no beam request in SGLang's native API: it decodes
+    greedily, its reply carries no beam results, and its tokens need not be a
+    catalog item, while a beam request's still must be."""
+    adapter = engines.get("vedantjh2-sglang")
+    workload = dataclasses.replace(WORKLOAD, beam_widths=[1, 4])
+    ordinary = {"request_id": "request-0", "input_ids": [1]}
+    beam = {"request_id": "request-1", "input_ids": [1]}
+    params = adapter.payload(ordinary, workload)["sampling_params"]
+    assert params["temperature"] == 0.0 and "beam_width" not in params
+    assert adapter.payload(beam, workload)["sampling_params"]["beam_width"] == 4
+
+    config = run_config("vedantjh2-sglang", workload=workload, catalog_items=1)
+    paths = {(7, 8, 9): "item"}
+    reply = {"output_ids": [1, 2, 3], "meta_info": {"id": "request-0"}}
+    result = client.validate(adapter, config, ordinary, reply, paths)
+    assert result == [([1, 2, 3], 0.0)]
+    beams = [
+        {"output_ids": [i, 2, 3], "meta_info": {"sequence_score": -float(i)}}
+        for i in range(4)
+    ]
+    reply = {"meta_info": {"id": "request-1", "beam_results": beams}}
+    with pytest.raises(ValueError, match="outside the catalog"):
+        client.validate(adapter, config, beam, reply, paths)
+
+
+MIXED_LEVEL_CASES = [
+    ("3", {}, None),
+    ("3", {"vedantjh2.mixed_compact": 2}, "at SGLANG_BEAM_DECODE_GRAPH_LEVEL 3"),
+    ("3", {"vedantjh2.compact_decode": 7}, "beam requests alone"),
+    ("2", {"vedantjh2.mixed_compact": 0, "vedantjh2.compact_decode": 5}, None),
+    ("2", {}, "below SGLANG_BEAM_DECODE_GRAPH_LEVEL 3"),
+    ("0", {"vedantjh2.mixed_compact": 0, "vedantjh2.compact_decode": 5}, "replayed CUDA"),
+    (
+        "2",
+        {
+            "vedantjh2.beam_decode": 3,
+            "vedantjh2.beam_graph": 0,
+            "vedantjh2.mixed_compact": 0,
+            "vedantjh2.compact_decode": 0,
+        },
+        None,
+    ),
+    (
+        "3",
+        {"vedantjh2.beam_decode": 3, "vedantjh2.beam_graph": 0},
+        "no decode forward replayed",
+    ),
+    (
+        "0",
+        {
+            "vedantjh2.mixed_compact": 0,
+            "vedantjh2.compact_decode": 5,
+            "vedantjh2.beam_graph": 0,
+            "vedantjh2.shared_attention": 28,
+        },
+        None,
+    ),
+]
+
+
+@pytest.mark.parametrize("level, changes, message", MIXED_LEVEL_CASES)
+def test_vedantjh2_steps_with_ordinary_requests_follow_the_graph_level(
+    level, changes, message
+):
+    """With ordinary requests in the workload, every decode forward of beam requests
+    alone must use the compact trie output head; one with beam and ordinary requests
+    must too at level 3, and must not below it, where it takes the ordinary path.
+    Without width-free graphs only beam steps count against graph replays: steps of
+    ordinary requests alone replay the ordinary graph at every level."""
+    counters = {
+        "forward.decode.graph": 10,
+        "forward.decode.eager": 0,
+        "vedantjh2.beam_decode": 8,
+        "vedantjh2.beam_graph": 8,
+        "vedantjh2.mixed_decode": 3,
+        "vedantjh2.mixed_compact": 3,
+        "vedantjh2.mixed_graph": 3,
+        "vedantjh2.compact_decode": 8,
+        "vedantjh2.device_history": 2,
+        "vedantjh2.shared_attention": 0,
+        **changes,
+    }
+    counters["vedantjh2.exact_normalizer"] = counters["vedantjh2.compact_decode"]
+    workload = dataclasses.replace(WORKLOAD, beam_widths=[1, 4])
+    env = {
+        "SGLANG_BEAM_SHARED_CONTEXT_ATTENTION": "true",
+        "SGLANG_BEAM_DECODE_GRAPH_LEVEL": level,
+    }
+    config = run_config(
+        "vedantjh2-sglang", env=env, workload=workload, catalog_items=256
+    )
+    check = engines.get("vedantjh2-sglang").check_counters
+    if message is None:
+        check(config, counters, 2, {"length_penalty": 1.0})
+    else:
+        with pytest.raises(RuntimeError, match=message):
+            check(config, counters, 2, {"length_penalty": 1.0})

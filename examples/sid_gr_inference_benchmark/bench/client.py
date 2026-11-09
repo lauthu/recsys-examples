@@ -217,7 +217,11 @@ def validate(adapter, config, row, response, paths):
         adapter.score_order_tolerance,
         width=config.workload.width_of(row["request_id"]),
     )
-    if paths is not None and catalog.outside(result, paths):
+    if (
+        paths is not None
+        and not adapter.is_ordinary(config.workload, row["request_id"])
+        and catalog.outside(result, paths)
+    ):
         raise ValueError(f"{row['request_id']}: returned beams outside the catalog")
     return result
 
@@ -356,12 +360,20 @@ def run(config, name, profile, work=Path("/work")):
             )
         # Once, after timing: the server's full settings and its environment.
         server_config = call(port, "GET", "/pilot/config")
-        adapter.check_counters(config, counters, count * len(order), after)
+        beam_requests = sum(
+            not adapter.is_ordinary(workload, rid)
+            for level in outputs.values()
+            for rid in level
+        )
+        adapter.check_counters(config, counters, beam_requests, after)
         result.update(runtime=after, counters=counters, catalog_beams=None)
         result.update(config=server_config, server_command=argv)
         if paths is not None:
             beams = sum(
-                workload.width_of(rid) for level in outputs.values() for rid in level
+                workload.width_of(rid)
+                for level in outputs.values()
+                for rid in level
+                if not adapter.is_ordinary(workload, rid)
             )
             result["catalog_beams"] = beams
     finally:

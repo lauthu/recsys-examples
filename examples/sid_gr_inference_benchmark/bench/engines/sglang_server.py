@@ -58,7 +58,9 @@ PACKAGES = (
 )
 COUNTERS = """forward.prefill.graph forward.prefill.eager forward.decode.graph
     forward.decode.eager forward.decode.rows vedantjh2.compact_decode
-    vedantjh2.exact_normalizer vedantjh2.device_history vedantjh2.shared_attention"""
+    vedantjh2.exact_normalizer vedantjh2.device_history vedantjh2.shared_attention
+    vedantjh2.beam_decode vedantjh2.beam_graph vedantjh2.mixed_decode
+    vedantjh2.mixed_compact vedantjh2.mixed_graph"""
 
 
 def shared_attention_target():
@@ -248,6 +250,9 @@ _window: list[int] = []  # the open step window: [number, NVTX range ID]
 _steps: list[dict] = []
 _open_steps: dict[int, dict] = {}
 _running: dict | None = None  # the step whose forward runs now
+# The running decode step: "beam" (beam rows attached), "mixed" (beam rows and
+# an ordinary request), or None.
+_running_beams: str | None = None
 _scheduled_ns = 0  # when the scheduler last started choosing a batch
 # Requests, in the HTTP process: {rid: [handler start, return]} in ns.
 _requests: dict[str, list[int]] = {}
@@ -328,6 +333,17 @@ def count_forward(original):
             normalizer = getattr(output, "beam_normalizer", None)
             _counts["vedantjh2.compact_decode"] += trie is not None
             _counts["vedantjh2.exact_normalizer"] += normalizer is not None
+            if _running_beams is not None:
+                _counts["vedantjh2.beam_decode"] += 1
+                _counts["vedantjh2.beam_graph"] += (
+                    trie is not None and result.can_run_graph
+                )
+            if _running_beams == "mixed":
+                _counts["vedantjh2.mixed_decode"] += 1
+                _counts["vedantjh2.mixed_compact"] += trie is not None
+                _counts["vedantjh2.mixed_graph"] += (
+                    trie is not None and result.can_run_graph
+                )
         return result
 
     return wrapped
@@ -360,9 +376,10 @@ def open_step(original):
     """A step's record from its batch; its forward adds the rows (count_forward)."""
 
     def wrapped(self, *args, **kwargs):
-        global _running
+        global _running, _running_beams
         batch = args[0] if args else kwargs["batch"]
         decode = batch.forward_mode.is_decode()
+        _running_beams = beams_of(batch) if decode else None
         step = {
             "kind": "decode" if decode else "prefill",
             "requests": list(dict.fromkeys(str(req.rid) for req in batch.reqs)),
@@ -376,9 +393,19 @@ def open_step(original):
         try:
             return original(self, *args, **kwargs)
         finally:
-            _running = None
+            _running = _running_beams = None
 
     return wrapped
+
+
+def beams_of(batch):
+    """"beam" for a decode batch with beam rows attached (the fork's beam tail),
+    "mixed" if it also holds an ordinary request, else None."""
+    if getattr(batch, "beam_tail", None) is None:
+        return None
+    if any(getattr(req, "beam_group", None) is None for req in batch.reqs):
+        return "mixed"
+    return "beam"
 
 
 def close_step(original):
