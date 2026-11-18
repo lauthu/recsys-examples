@@ -65,7 +65,7 @@ class SidGrAdapter(Adapter):
             ),
         }
 
-    def profile(self, port, start):
+    def profile(self, config, port, start):
         call(port, "POST", f"/pilot/profile/{'start' if start else 'stop'}")
 
     def payload(self, row, workload):

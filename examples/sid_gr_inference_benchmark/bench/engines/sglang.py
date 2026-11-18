@@ -90,15 +90,21 @@ class SGLangAdapter(Adapter):
             "max_running_requests": top * (workload.beam_width + 1),
         }
 
-    def profile(self, port, start):
+    def profile(self, config, port, start):
         # Native endpoints answer with plain text.
         body = {"activities": ["CUDA_PROFILER"]} if start else None
+        # Match ServerArgs' explicit setting, then its environment fallback.
+        # Read only the RunConfig, never credentials from the client's environment.
+        key = config.solution.server_settings.get("admin_api_key") or (
+            config.solution.env.get("SGLANG_ADMIN_API_KEY")
+        )
         call(
             port,
             "POST",
             "/start_profile" if start else "/stop_profile",
             body,
             text=True,
+            headers={"Authorization": f"Bearer {key}"} if key else None,
         )
 
     def payload(self, row, workload):

@@ -303,12 +303,12 @@ def run(config, name, profile, work=Path("/work")):
             pid = before["pid"]
             check_server(adapter, config, port, before)
             if profile:
-                adapter.profile(port, start=True)
+                adapter.profile(config, port, start=True)
             first = time.perf_counter()
             timed = send_all(port, adapter, measured, workload, concurrency)
             duration = time.perf_counter() - first
             if profile:
-                adapter.profile(port, start=False)
+                adapter.profile(config, port, start=False)
             after = call(port, "GET", "/pilot/runtime")
             # Counters cover only measured requests: warmups fall between snapshots.
             for key, value in after["counters"].items():

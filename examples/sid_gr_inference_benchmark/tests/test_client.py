@@ -69,6 +69,16 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"null")
         if self.path in ("/start_profile", "/stop_profile"):
+            if mode == "admin" and (
+                self.headers.get("Authorization") != "Bearer local-test-only"
+                or (self.path == "/start_profile" and (
+                    self.headers.get("Content-Type") != "application/json"
+                    or request != {"activities": ["CUDA_PROFILER"]}
+                ))
+            ):
+                self.send_response(403)
+                self.end_headers()
+                return
             return self.reply("Start profiling.\\n")
         if self.path.startswith("/pilot/profile/"):
             return self.reply({"capturing": self.path.endswith("start")})
@@ -357,7 +367,44 @@ def test_profile_control_accepts_sglang_plain_text(tmp_path):
         client.wait_ready(server, port, "/ready", timeout=30)
         for engine in ("sid-gr", "vedantjh2-sglang"):
             for start in (True, False):
-                engines.get(engine).profile(port, start)
+                engines.get(engine).profile(run_config(engine), port, start)
+    finally:
+        server.kill()
+        server.wait()
+
+
+@pytest.mark.parametrize(
+    "setting,environment,allowed",
+    [
+        ("local-test-only", None, True),
+        (None, "local-test-only", True),
+        ("local-test-only", "wrong-key", True),
+        ("wrong-key", "local-test-only", False),
+        (None, None, False),
+    ],
+)
+def test_sglang_profile_uses_run_config_admin_key(
+    tmp_path, monkeypatch, setting, environment, allowed
+):
+    monkeypatch.setenv("SGLANG_ADMIN_API_KEY", "local-test-only")
+    config = run_config(
+        "vedantjh2-sglang",
+        env={"SGLANG_ADMIN_API_KEY": environment} if environment else {},
+    )
+    if setting:
+        config.solution.server_settings["admin_api_key"] = setting
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    server = subprocess.Popen(fake_server(tmp_path, port, "admin"))
+    try:
+        client.wait_ready(server, port, "/ready", timeout=30)
+        for start in (True, False):
+            if allowed:
+                engines.get("vedantjh2-sglang").profile(config, port, start)
+            else:
+                with pytest.raises(RuntimeError, match="HTTP 403"):
+                    engines.get("vedantjh2-sglang").profile(config, port, start)
     finally:
         server.kill()
         server.wait()

@@ -23,13 +23,14 @@ def fail(message):
     raise ValueError(message)
 
 
-def call(port, method, path, body=None, timeout=60, text=False):
+def call(port, method, path, body=None, timeout=60, text=False, headers=None):
     """HTTP request to a local server; returns parsed JSON, or the raw body if text."""
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
         data = None if body is None else json.dumps(body).encode()
-        headers = {"Content-Type": "application/json"} if data else {}
-        connection.request(method, path, data, headers)
+        request_headers = {"Content-Type": "application/json"} if data else {}
+        request_headers.update(headers or {})
+        connection.request(method, path, data, request_headers)
         response = connection.getresponse()
         payload = response.read()
     finally:

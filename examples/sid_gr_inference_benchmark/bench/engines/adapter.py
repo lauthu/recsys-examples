@@ -97,7 +97,7 @@ class Adapter:
         env.update(config.solution.env, BENCH_PROFILE=profile or "0")
         return env
 
-    def profile(self, port, start):
+    def profile(self, config, port, start):
         """Start or stop the cudaProfilerApi capture range in the server process."""
         raise NotImplementedError
 
