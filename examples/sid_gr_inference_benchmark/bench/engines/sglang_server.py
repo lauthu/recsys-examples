@@ -54,7 +54,8 @@ PROFILE = MARKS != "0"
 FEATURES = engines.get(ENGINE).features if ENGINE else frozenset()
 TRIE_HEAD = "trie_head" in FEATURES
 PACKAGES = (
-    "sglang-kernel torch triton flashinfer-python nvidia-cutlass-dsl transformers"
+    "sglang-kernel torch triton flashinfer-python nvidia-cutlass-dsl transformers "
+    "quack-kernels nvidia-cublas nvidia-cublas-cu13 nvidia-cublas-cu12"
 )
 COUNTERS = """forward.prefill.graph forward.prefill.eager forward.decode.graph
     forward.decode.eager forward.decode.rows vedantjh2.compact_decode
@@ -325,6 +326,9 @@ def count_forward(original):
         if TRIE_HEAD and kind == "decode":
             output = getattr(result, "logits_output", None)
             trie = getattr(batch, "beam_trie_levels", None)
+            if trie is None:
+                # Merged #44349 groups the beam fields in BeamForwardInputs.
+                trie = getattr(getattr(batch, "beam", None), "trie_levels", None)
             normalizer = getattr(output, "beam_normalizer", None)
             _counts["vedantjh2.compact_decode"] += trie is not None
             _counts["vedantjh2.exact_normalizer"] += normalizer is not None

@@ -317,6 +317,10 @@ def analyze(path, prefix=MARKER, window="request"):
             totals, _ = _partition(a, b, running, mem, [], [])
             kernel = totals["kernel"] + totals["overlap"]
             inflight.append([b - a, kernel, totals["memory"], totals["idle"]])
+    kernel_totals = [
+        [name, family(name), *value]
+        for name, value in sorted(top.items(), key=lambda x: -x[1][0])
+    ]
     return {
         "windows": len(windows),
         "window_ns": sum(w["end"] - w["start"] for w in windows),
@@ -332,8 +336,8 @@ def analyze(path, prefix=MARKER, window="request"):
         "unknown_kernels": sum(k["phase"] == "unknown" for k in kernels),
         "work": [[*key, value] for key, value in sorted(work.items())],
         "gaps": [[*key, value] for key, value in sorted(gaps.items())],
-        "top": [
-            [name, family(name), *value]
-            for name, value in sorted(top.items(), key=lambda x: -x[1][0])[:TOP]
-        ],
+        # Keep every symbol for exact component totals, including small reduction
+        # kernels that the abbreviated human-readable table may not show.
+        "kernel_totals": kernel_totals,
+        "top": kernel_totals[:TOP],
     }

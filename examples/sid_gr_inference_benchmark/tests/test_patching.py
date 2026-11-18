@@ -25,6 +25,42 @@ from bench.engines.patching import (
 NATIVE = ("sglang", "vedantjh2-sglang")  # both use the native beam_width API
 
 
+@pytest.mark.parametrize("layout", ["legacy", "grouped", "dense"])
+def test_compact_decode_counter_accepts_grouped_beam_inputs(monkeypatch, layout):
+    """The observer follows both beam metadata layouts without changing a forward."""
+    ns = types.SimpleNamespace
+    levels = object()
+    batch = ns(forward_mode=ns(is_decode=lambda: True), batch_size=256)
+    if layout == "legacy":
+        batch.beam_trie_levels = levels
+    else:
+        batch.beam = ns(trie_levels=levels) if layout == "grouped" else None
+    result = ns(
+        can_run_graph=False,
+        logits_output=ns(beam_normalizer=object() if layout != "dense" else None),
+    )
+    monkeypatch.setattr(sglang_server, "TRIE_HEAD", True)
+    monkeypatch.setattr(sglang_server, "_capturing", False)
+    monkeypatch.setattr(sglang_server, "_running", None)
+    monkeypatch.setattr(
+        sglang_server, "_counts", dict.fromkeys(sglang_server.COUNTERS.split(), 0)
+    )
+    calls = []
+
+    def original(runner, seen_batch):
+        calls.append((runner, seen_batch))
+        return result
+
+    runner = object()
+    assert sglang_server.count_forward(original)(runner, batch) is result
+    assert calls == [(runner, batch)]
+    counters = sglang_server._counts
+    assert counters["forward.decode.eager"] == 1
+    assert counters["forward.decode.rows"] == 256
+    assert counters["vedantjh2.compact_decode"] == (layout != "dense")
+    assert counters["vedantjh2.exact_normalizer"] == (layout != "dense")
+
+
 @pytest.fixture
 def fake_engine(monkeypatch):
     """A module `fake_engine` with one class whose method we patch."""

@@ -159,6 +159,31 @@ def test_top_kernels_are_ranked_by_time(tmp_path):
     assert [row[2] for row in top] == sorted((row[2] for row in top), reverse=True)
 
 
+def test_complete_kernel_totals_keep_small_reduction_outside_top_table(tmp_path):
+    path = make_trace(tmp_path / "t.sqlite")
+    with sqlite3.connect(path) as db:
+        names = [f"extra_gemm_{i}" for i in range(trace.TOP)]
+        names.append("_shared_context_attention_split_kv_reduce")
+        for i, name in enumerate(names):
+            symbol, correlation = 100 + i, 100 + i
+            duration = 1 if i == trace.TOP else 10
+            db.execute("INSERT INTO StringIds VALUES (?, ?)", (symbol, name))
+            db.execute(
+                "INSERT INTO CUPTI_ACTIVITY_KIND_RUNTIME VALUES (115, 116, ?, ?, 4)",
+                (correlation, THREAD),
+            )
+            db.execute(
+                "INSERT INTO CUPTI_ACTIVITY_KIND_KERNEL VALUES (120, ?, 0, ?, ?, ?, ?)",
+                (120 + duration, correlation, PID << 24, symbol, symbol),
+            )
+    result = trace.analyze(path)
+    assert len(result["top"]) == trace.TOP
+    assert len(result["kernel_totals"]) == trace.TOP + 5
+    assert result["top"] == result["kernel_totals"][:trace.TOP]
+    assert result["kernel_totals"][-1] == [names[-1], "attention", 1, 1]
+    assert sum(row[2] for row in result["kernel_totals"]) == result["kernel_ns"]
+
+
 def test_steps_under_load_report_their_span_and_idle_stretches(tmp_path):
     """Windows are engine steps; idle time is cut at their edges and placed where
     it starts: inside a step's phase and section, or between steps."""
