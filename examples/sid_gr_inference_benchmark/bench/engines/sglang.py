@@ -9,6 +9,7 @@ import json
 import math
 import pickle
 import struct
+import os
 import sys
 from pathlib import Path
 
@@ -87,7 +88,13 @@ class SGLangAdapter(Adapter):
                 workload.beam_width * k for k in range(1, top + 1)
             ],
             "cuda_graph_bs_prefill": prefill_tokens(workload, top),
-            "max_running_requests": top * (workload.beam_width + 1),
+            # BENCH_SLOT_HEADROOM (experiment): multiply the request slots; SGLang's
+            # prefill admission holds a batch to about half of an exact-fit pool.
+            "max_running_requests": int(
+                float(os.environ.get("BENCH_SLOT_HEADROOM", "1"))
+                * top
+                * (workload.beam_width + 1)
+            ),
         }
 
     def profile(self, config, port, start):
