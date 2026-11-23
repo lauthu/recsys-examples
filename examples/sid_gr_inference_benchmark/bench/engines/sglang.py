@@ -26,9 +26,12 @@ TOPK_OPT = "SGLANG_OPT_BEAM_TRIE_TOPK_LOGPROB"
 # That branch loads the trie output head only if config.json sets this key.
 TRIE_HEAD_KEY = "beam_trie_output_head"
 TRIE_CONFIG = "python/sglang/srt/beam_search/trie_config.py"
-# The beam width b5706db99 captures shared-context decode graphs for
-# (configs/solutions/vedantjh2_sglang_shared_graphs.yaml)
-SHARED_WIDTH = "SGLANG_BEAM_SHARED_CONTEXT_WIDTH"
+# The beam width of the shared-context decode graphs: the name the beam decode
+# graph runner reads (lauthu/sglang#12), then b5706db99's
+# (configs/solutions/vedantjh2_sglang_shared_graphs.yaml).
+SHARED_WIDTHS = ("SGLANG_BEAM_DECODE_GRAPH_WIDTH", "SGLANG_BEAM_SHARED_CONTEXT_WIDTH")
+# Without a trie that runner captures those graphs only with this capacity set.
+GRAPH_MAX_NEW_TOKENS = "SGLANG_BEAM_DECODE_GRAPH_MAX_NEW_TOKENS"
 DENSE = "SGLANG_BEAM_TRIE_DENSE_HEAD"  # "true": the trie masks the dense LM head
 # Image recipe of the SGLang dev branches, which images/build.sh builds from source.
 FROM_SOURCE = (
@@ -269,15 +272,20 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
         for name in (SHARED, TOPK, DENSE, SHARED_ENABLE, TOPK_OPT):
             if solution.env.get(name, "false") not in ("true", "false"):
                 fail(f'{name} must be "true" or "false"')
-        width = solution.env.get(SHARED_WIDTH)
+        width = self.shared_width(solution.env)
         if width is not None and (
             not self.shared(solution.env)
             or width != str(scenario.workload.beam_width)
-            or scenario.catalog is None
+            or (
+                scenario.catalog is None
+                and solution.env.get(GRAPH_MAX_NEW_TOKENS)
+                != str(scenario.workload.output_tokens)
+            )
         ):
             fail(
-                f"{SHARED_WIDTH} captures shared-context decode graphs only with "
-                f'{SHARED} "true", a catalog and the scenario\'s beam width'
+                f"{SHARED_WIDTHS[0]} captures shared-context decode graphs only with "
+                f'{SHARED} "true", the scenario\'s beam width and, without a '
+                f"catalog, {GRAPH_MAX_NEW_TOKENS} at the scenario's output tokens"
             )
         if scenario.catalog is None:  # native beam search: no trie output head
             if self.dense_head(solution.env):
@@ -312,8 +320,11 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
     def shared(self, env):
         return "true" in (env.get(SHARED, "false"), env.get(SHARED_ENABLE, "false"))
 
+    def shared_width(self, env):
+        return next((env[name] for name in SHARED_WIDTHS if name in env), None)
+
     def shared_graphs(self, env):
-        return SHARED_WIDTH in env
+        return self.shared_width(env) is not None
 
     def dense_head(self, env):
         return env.get(DENSE, "false") == "true"
@@ -397,7 +408,7 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
             text = "off: no catalog"
         state = "on" if self.shared(solution.env) else "off"
         if self.shared_graphs(solution.env):
-            state += f" in CUDA graphs at width {solution.env[SHARED_WIDTH]}"
+            state += f" in CUDA graphs at width {self.shared_width(solution.env)}"
         return [
             (
                 "Trie output head (observed)",
