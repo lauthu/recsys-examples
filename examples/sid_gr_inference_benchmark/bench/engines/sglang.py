@@ -38,6 +38,10 @@ GRAPH_LEVEL = "SGLANG_BEAM_DECODE_GRAPH_LEVEL"
 # Level 3 runs a step with beam and ordinary requests in a beam graph only up to
 # this many requests (the engine's default 64); larger steps take the ordinary path.
 MAX_MIXED = "SGLANG_BEAM_DECODE_GRAPH_MAX_MIXED_REQUESTS"
+# BENCH_DECODE_GRAPH_SIZES=padded (experiment): capture the decode graph sizes of a
+# level 2 or 3 arm in an arm without the level, so a baseline pads ordinary and mixed
+# steps to the same row counts (its default list is the multiples of the beam width).
+GRAPH_SIZES = "BENCH_DECODE_GRAPH_SIZES"
 DENSE = "SGLANG_BEAM_TRIE_DENSE_HEAD"  # "true": the trie masks the dense LM head
 # Image recipe of the SGLang dev branches, which images/build.sh builds from source.
 FROM_SOURCE = (
@@ -314,6 +318,8 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
         for name in (SHARED, TOPK, DENSE, SHARED_ENABLE, TOPK_OPT):
             if solution.env.get(name, "false") not in ("true", "false"):
                 fail(f'{name} must be "true" or "false"')
+        if solution.env.get(GRAPH_SIZES, "padded") != "padded":
+            fail(f'{GRAPH_SIZES} must be "padded" or unset')
         level = solution.env.get(GRAPH_LEVEL, "0")
         if level not in ("0", "2", "3"):
             fail(f'{GRAPH_LEVEL} must be "0", "2" or "3"')
@@ -374,7 +380,8 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
 
     def server_args(self, config, port):
         args = super().server_args(config, port)
-        if config.solution.env.get(GRAPH_LEVEL, "0") != "0":
+        env = config.solution.env
+        if env.get(GRAPH_LEVEL, "0") != "0" or env.get(GRAPH_SIZES) == "padded":
             args["cuda_graph_bs_decode"] = padded_row_counts(
                 max(config.workload.levels) * config.workload.beam_width
             )

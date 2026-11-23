@@ -239,6 +239,12 @@ def test_one_deployment_serves_every_concurrency():
     settings = engines.get("vedantjh2-sglang").server_args(config, 8000)
     assert settings["cuda_graph_bs_decode"] == [256, 512, 768]
     assert settings["max_running_requests"] == 3 * 257
+    # A baseline may capture the sizes of a level 2 arm, so both pad a step alike.
+    config = run_config(
+        "vedantjh2-sglang", workload=workload, env={"BENCH_DECODE_GRAPH_SIZES": "padded"}
+    )
+    sizes = engines.get("vedantjh2-sglang").server_args(config, 8000)["cuda_graph_bs_decode"]
+    assert sizes[:3] == [1, 2, 4] and sizes[-1] == 768
     config = run_config("sid-gr", workload=workload)
     env = engines.get("sid-gr").server(config, 8000, profile=False)[1]
     assert env["GR_MAX_BATCH_SIZE"] == "3" and env["GR_CONTEXT_LEN"] == "2048"
