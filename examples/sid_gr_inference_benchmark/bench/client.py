@@ -19,6 +19,7 @@ engine step.
 """
 
 import argparse
+import gc
 import http.client
 import math
 import os
@@ -158,11 +159,12 @@ def timeline(measured, timed, runtime, output_tokens):
     return phases, level_steps
 
 
-def check(result, workload, vocab_size, tolerance=0.0):
+def check(result, workload, vocab_size, tolerance=0.0, width=None):
     """Beam count, tokens and scores; a beam's score may exceed the one before it
     by at most `tolerance` (the adapter's score_order_tolerance)."""
-    if len(result) != workload.beam_width:
-        raise ValueError(f"{len(result)} beams, expected {workload.beam_width}")
+    width = workload.beam_width if width is None else width
+    if len(result) != width:
+        raise ValueError(f"{len(result)} beams, expected {width}")
     for tokens, score in result:
         if len(tokens) != workload.output_tokens or any(
             type(t) is not int or not 0 <= t < vocab_size for t in tokens
@@ -208,8 +210,18 @@ def machine():
 def validate(adapter, config, row, response, paths):
     """Check one response; with a catalog, every beam must be a catalog item."""
     result = adapter.beams(response, row["request_id"])
-    check(result, config.workload, config.vocab_size, adapter.score_order_tolerance)
-    if paths is not None and catalog.outside(result, paths):
+    check(
+        result,
+        config.workload,
+        config.vocab_size,
+        adapter.score_order_tolerance,
+        width=config.workload.width_of(row["request_id"]),
+    )
+    if (
+        paths is not None
+        and not adapter.is_ordinary(config.workload, row["request_id"])
+        and catalog.outside(result, paths)
+    ):
         raise ValueError(f"{row['request_id']}: returned beams outside the catalog")
     return result
 
@@ -269,7 +281,12 @@ def run(config, name, profile, work=Path("/work")):
         shape = dict(
             output_tokens=workload.output_tokens, beam_width=workload.beam_width
         )
-        paths, _ = catalog.parse(data, **shape, vocab_size=config.vocab_size)
+        paths, _ = catalog.parse(
+            data,
+            **shape,
+            vocab_size=config.vocab_size,
+            frontier=adapter.catalog_frontier,
+        )
     order = level_order(workload.levels, name, load)
     result = {"run": name, "profile": profile, "order": order, "levels": []}
     result.update(machine())
@@ -287,6 +304,7 @@ def run(config, name, profile, work=Path("/work")):
         process = subprocess.Popen(argv, start_new_session=True, **options)
     try:
         wait_ready(process, port, adapter.ready)
+        result["server_gc_frozen"] = adapter.freeze_gc(config, port)
         os.sched_setaffinity(0, config.resources.client_cpus)  # threads inherit it
         counters, outputs = {}, {}
         for concurrency in order:
@@ -302,11 +320,18 @@ def run(config, name, profile, work=Path("/work")):
             before = call(port, "GET", "/pilot/runtime")
             pid = before["pid"]
             check_server(adapter, config, port, before)
+            # A collection in this process pauses every request in flight, so none
+            # runs while they are timed: wide-beam replies hold many objects.
+            gc.collect()
             if profile:
                 adapter.profile(config, port, start=True)
-            first = time.perf_counter()
-            timed = send_all(port, adapter, measured, workload, concurrency)
-            duration = time.perf_counter() - first
+            gc.disable()
+            try:
+                first = time.perf_counter()
+                timed = send_all(port, adapter, measured, workload, concurrency)
+                duration = time.perf_counter() - first
+            finally:
+                gc.enable()
             if profile:
                 adapter.profile(config, port, start=False)
             after = call(port, "GET", "/pilot/runtime")
@@ -335,11 +360,21 @@ def run(config, name, profile, work=Path("/work")):
             )
         # Once, after timing: the server's full settings and its environment.
         server_config = call(port, "GET", "/pilot/config")
-        adapter.check_counters(config, counters, count * len(order), after)
+        beam_requests = sum(
+            not adapter.is_ordinary(workload, rid)
+            for level in outputs.values()
+            for rid in level
+        )
+        adapter.check_counters(config, counters, beam_requests, after)
         result.update(runtime=after, counters=counters, catalog_beams=None)
         result.update(config=server_config, server_command=argv)
         if paths is not None:
-            beams = count * len(order) * workload.beam_width
+            beams = sum(
+                workload.width_of(rid)
+                for level in outputs.values()
+                for rid in level
+                if not adapter.is_ordinary(workload, rid)
+            )
             result["catalog_beams"] = beams
     finally:
         stop(process, pid, profile)

@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 import dataclasses
+import gc
 import json
 import os
 import socket
@@ -80,6 +81,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
             return self.reply("Start profiling.\\n")
+        if self.path == "/freeze_gc":
+            return self.reply("Garbage collection frozen.\\n")
         if self.path.startswith("/pilot/profile/"):
             return self.reply({"capturing": self.path.endswith("start")})
         started = time.perf_counter_ns()
@@ -160,6 +163,20 @@ def run_fake(
     finally:
         os.sched_setaffinity(0, cpus)  # the client pinned this process
     return read_json(tmp_path / name / "result.json")
+
+
+def test_the_client_gc_does_not_run_while_requests_are_timed(tmp_path, monkeypatch):
+    real, enabled = client.send_all, []
+
+    def send_all(*args, **kwargs):
+        enabled.append(gc.isenabled())
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(client, "send_all", send_all)
+    result = run_fake(tmp_path, monkeypatch)
+    # The warmups, then the measured requests; the GC runs again after timing.
+    assert enabled == [True, False] and gc.isenabled()
+    assert result["server_gc_frozen"] is False  # SID-GR has no GC to freeze
 
 
 def test_a_round_measures_checks_and_counts(tmp_path, monkeypatch):
@@ -410,6 +427,38 @@ def test_sglang_profile_uses_run_config_admin_key(
         server.wait()
 
 
+@pytest.mark.parametrize(
+    "answer, frozen",
+    [(None, True), ("HTTP 404 b'Not Found'", False), ("HTTP 500 b'boom'", None)],
+)
+def test_sglang_server_gc_is_frozen_once_ready(monkeypatch, answer, frozen):
+    """SGLang's own startup freeze fails under skip_server_warmup, so the client
+    posts /freeze_gc, with the run config's admin key; only a server without the
+    endpoint may skip it."""
+    sent = []
+
+    def call(port, method, path, body=None, timeout=60, text=False, headers=None):
+        sent.append((method, path, headers))
+        if answer is not None:
+            raise RuntimeError(f"{method} {path}: {answer}")
+        return b"Garbage collection frozen.\n"
+
+    monkeypatch.setattr("bench.engines.sglang.call", call)
+    adapter = engines.get("vedantjh2-sglang")
+    config = types.SimpleNamespace(
+        solution=types.SimpleNamespace(
+            server_settings={"admin_api_key": "local"}, env={}
+        )
+    )
+    if frozen is None:
+        with pytest.raises(RuntimeError, match="HTTP 500"):
+            adapter.freeze_gc(config, 8000)
+    else:
+        assert adapter.freeze_gc(config, 8000) is frozen
+    assert sent == [("POST", "/freeze_gc", {"Authorization": "Bearer local"})]
+    assert engines.get("sid-gr").freeze_gc(config, 8000) is False
+
+
 def test_sglang_scores_are_converted_to_cumulative_logprob():
     beam = {"output_ids": [1, 2, 3], "meta_info": {"sequence_score": -0.5}}
     response = {"meta_info": {"id": "r", "beam_results": [beam]}}
@@ -430,7 +479,17 @@ VEDANTJH2_CASES = [
         },
         None,
     ),
-    ("true", {"vedantjh2.shared_attention": 224}, "shared-context"),
+    # Unset, the engine's default width can still capture graphs.
+    ("true", {"vedantjh2.shared_attention": 224}, "replayed CUDA graphs although"),
+    (
+        "true",
+        {
+            "forward.decode.graph": 0,
+            "forward.decode.eager": 8,
+            "vedantjh2.shared_attention": 7,
+        },
+        "every eager decode forward",
+    ),
     ("false", {"vedantjh2.shared_attention": 1}, "disabled"),
     ("false", {"vedantjh2.exact_normalizer": 7}, "normalizer"),
     ("false", {"vedantjh2.device_history": 3}, "device history"),
@@ -493,9 +552,50 @@ VEDANTJH2_ABLATION_CASES = [
     (DENSE_HEAD, {"vedantjh2.exact_normalizer": 0}, "compact trie output head ran"),
     (DENSE_HEAD, {**NO_TRIE_HEAD, "vedantjh2.device_history": 3}, "device history"),
     (SHARED_GRAPHS, {}, None),
-    (SHARED_GRAPHS, {"forward.decode.graph": 6, "forward.decode.eager": 2}, None),
+    (
+        SHARED_GRAPHS,
+        {
+            "forward.decode.graph": 6,
+            "forward.decode.eager": 2,
+            "vedantjh2.shared_attention": 56,
+        },
+        None,
+    ),
+    (
+        SHARED_GRAPHS,
+        {"forward.decode.graph": 6, "forward.decode.eager": 2},
+        "every eager decode forward",
+    ),
     (SHARED_GRAPHS, {"forward.decode.graph": 0, "forward.decode.eager": 8}, "replayed"),
 ]
+
+
+@pytest.mark.parametrize("replays", [0, 1])
+def test_vedantjh2_mixed_widths_may_skip_fixed_width_graphs(replays):
+    """With mixed widths, fixed-width graphs serve only steps whose requests all
+    have that width; eager steps must still run shared-context attention."""
+    counters = {
+        "forward.decode.graph": replays,
+        "forward.decode.eager": 8 - replays,
+        "vedantjh2.compact_decode": 8,
+        "vedantjh2.exact_normalizer": 8,
+        "vedantjh2.device_history": 4,
+        "vedantjh2.shared_attention": 28 * (8 - replays),
+    }
+    workload = dataclasses.replace(WORKLOAD, beam_widths=[2, 4])
+    env = SHARED_GRAPHS
+    config = run_config(
+        "vedantjh2-sglang", env=env, workload=workload, catalog_items=256
+    )
+    check = engines.get("vedantjh2-sglang").check_counters
+    check(config, counters, 4, {"length_penalty": 1.0})
+    no_shared = {**counters, "vedantjh2.shared_attention": 0}
+    with pytest.raises(RuntimeError, match="every eager decode forward"):
+        check(config, no_shared, 4, {"length_penalty": 1.0})
+    fixed = run_config("vedantjh2-sglang", env=env, catalog_items=256)
+    if not replays:
+        with pytest.raises(RuntimeError, match="no decode forward replayed"):
+            check(fixed, counters, 4, {"length_penalty": 1.0})
 
 
 @pytest.mark.parametrize("env, changes, message", VEDANTJH2_ABLATION_CASES)
@@ -624,3 +724,103 @@ def test_a_step_may_end_after_the_handler_returned():
     assert phases["decode"] == [pytest.approx(5e-4)] and phases["return"] == [0.0]
     assert sum(ms for (ms,) in phases.values()) == pytest.approx(9.5e-4)
     assert steps[1][5] == pytest.approx(5e-4)  # the step keeps its own full time
+
+
+def test_vedantjh2_takes_width_one_as_an_ordinary_request():
+    """A width-1 request is no beam request in SGLang's native API: it decodes
+    greedily, its reply carries no beam results, and its tokens need not be a
+    catalog item, while a beam request's still must be."""
+    adapter = engines.get("vedantjh2-sglang")
+    workload = dataclasses.replace(WORKLOAD, beam_widths=[1, 4])
+    ordinary = {"request_id": "request-0", "input_ids": [1]}
+    beam = {"request_id": "request-1", "input_ids": [1]}
+    params = adapter.payload(ordinary, workload)["sampling_params"]
+    assert params["temperature"] == 0.0 and "beam_width" not in params
+    assert adapter.payload(beam, workload)["sampling_params"]["beam_width"] == 4
+
+    config = run_config("vedantjh2-sglang", workload=workload, catalog_items=1)
+    paths = {(7, 8, 9): "item"}
+    reply = {"output_ids": [1, 2, 3], "meta_info": {"id": "request-0"}}
+    result = client.validate(adapter, config, ordinary, reply, paths)
+    assert result == [([1, 2, 3], 0.0)]
+    beams = [
+        {"output_ids": [i, 2, 3], "meta_info": {"sequence_score": -float(i)}}
+        for i in range(4)
+    ]
+    reply = {"meta_info": {"id": "request-1", "beam_results": beams}}
+    with pytest.raises(ValueError, match="outside the catalog"):
+        client.validate(adapter, config, beam, reply, paths)
+
+
+MIXED_LEVEL_CASES = [
+    ("3", {}, None),
+    ("3", {"vedantjh2.mixed_compact": 2}, "at SGLANG_BEAM_DECODE_GRAPH_LEVEL 3"),
+    ("3", {"vedantjh2.compact_decode": 7}, "beam requests alone"),
+    ("2", {"vedantjh2.mixed_compact": 0, "vedantjh2.compact_decode": 5}, None),
+    ("2", {}, "below SGLANG_BEAM_DECODE_GRAPH_LEVEL 3"),
+    ("0", {"vedantjh2.mixed_compact": 0, "vedantjh2.compact_decode": 5}, "replayed CUDA"),
+    (
+        "2",
+        {
+            "vedantjh2.beam_decode": 3,
+            "vedantjh2.beam_graph": 0,
+            "vedantjh2.mixed_compact": 0,
+            "vedantjh2.compact_decode": 0,
+        },
+        None,
+    ),
+    (
+        "3",
+        {"vedantjh2.beam_decode": 3, "vedantjh2.beam_graph": 0},
+        "no decode forward replayed",
+    ),
+    (
+        "0",
+        {
+            "vedantjh2.mixed_compact": 0,
+            "vedantjh2.compact_decode": 5,
+            "vedantjh2.beam_graph": 0,
+            "vedantjh2.shared_attention": 28,
+        },
+        None,
+    ),
+]
+
+
+@pytest.mark.parametrize("level, changes, message", MIXED_LEVEL_CASES)
+def test_vedantjh2_steps_with_ordinary_requests_follow_the_graph_level(
+    level, changes, message
+):
+    """With ordinary requests in the workload, every decode forward of beam requests
+    alone must use the compact trie output head; one with beam and ordinary requests
+    must too at level 3, and must not below it, where it takes the ordinary path.
+    Without width-free graphs only beam steps count against graph replays: steps of
+    ordinary requests alone replay the ordinary graph at every level."""
+    counters = {
+        "forward.decode.graph": 10,
+        "forward.decode.eager": 0,
+        "vedantjh2.beam_decode": 8,
+        "vedantjh2.beam_graph": 8,
+        "vedantjh2.mixed_decode": 3,
+        "vedantjh2.mixed_compact": 3,
+        "vedantjh2.mixed_graph": 3,
+        "vedantjh2.compact_decode": 8,
+        "vedantjh2.device_history": 2,
+        "vedantjh2.shared_attention": 0,
+        **changes,
+    }
+    counters["vedantjh2.exact_normalizer"] = counters["vedantjh2.compact_decode"]
+    workload = dataclasses.replace(WORKLOAD, beam_widths=[1, 4])
+    env = {
+        "SGLANG_BEAM_SHARED_CONTEXT_ATTENTION": "true",
+        "SGLANG_BEAM_DECODE_GRAPH_LEVEL": level,
+    }
+    config = run_config(
+        "vedantjh2-sglang", env=env, workload=workload, catalog_items=256
+    )
+    check = engines.get("vedantjh2-sglang").check_counters
+    if message is None:
+        check(config, counters, 2, {"length_penalty": 1.0})
+    else:
+        with pytest.raises(RuntimeError, match=message):
+            check(config, counters, 2, {"length_penalty": 1.0})

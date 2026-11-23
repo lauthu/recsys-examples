@@ -45,10 +45,18 @@ class Adapter:
     catalog_supported = True
     # The catalog's native file, which the runner generates; None: the JSONL.
     catalog_file: str | None = None
+    # Which catalog widths the engine serves (catalog.parse's frontier).
+    catalog_frontier = "first"
     # How far a beam's score may exceed the score of the beam before it: an
     # engine that orders near-tied beams by another key returns them slightly
     # out of score order.
     score_order_tolerance = 0.0
+    # Whether a request of beam width 1 is an ordinary request to this engine: it
+    # decodes greedily without the SID trie, so its tokens are not a catalog item.
+    ordinary_at_width_one = False
+
+    def is_ordinary(self, workload, request_id):
+        return self.ordinary_at_width_one and workload.width_of(request_id) == 1
 
     @property
     def catalog_source(self):
@@ -97,6 +105,10 @@ class Adapter:
         env.update(config.solution.env, BENCH_PROFILE=profile or "0")
         return env
 
+    def freeze_gc(self, config, port):
+        """Freeze the server's garbage collector once it is ready; True if frozen."""
+        return False
+
     def profile(self, config, port, start):
         """Start or stop the cudaProfilerApi capture range in the server process."""
         raise NotImplementedError
@@ -115,7 +127,8 @@ class Adapter:
         """Raise if the server is not running the mounted source."""
 
     def check_counters(self, config, counters, requests, runtime):
-        """Raise if the measured requests did not take the requested code path."""
+        """Raise if the measured requests did not take the requested code path;
+        `requests` counts the measured beam requests (all but ordinary ones)."""
 
     # ---- reports ---------------------------------------------------------
     def graph_usage(self, rounds):

@@ -94,6 +94,8 @@ class Workload:
     # Variable lengths: each prompt's length is drawn uniformly from
     # [min_context_length, context_length].
     min_context_length: int | None = None
+    # Per-request beam widths, cycled by request index; beam_width is their maximum.
+    beam_widths: list[int] | None = None
 
     def __post_init__(self):
         minimums = dict(context_length=1, beam_width=1, output_tokens=2, seed=0)
@@ -109,6 +111,20 @@ class Workload:
                 1 <= self.min_context_length <= self.context_length,
                 "workload.min_context_length must be between 1 and context_length",
             )
+        if self.beam_widths is not None:
+            check(
+                bool(self.beam_widths)
+                and min(self.beam_widths) >= 1
+                and max(self.beam_widths) == self.beam_width,
+                "workload.beam_widths must be >= 1, with beam_width as their maximum",
+            )
+
+    def width_of(self, request_id):
+        """The beam width of request `request-<i>`."""
+        if self.beam_widths is None:
+            return self.beam_width
+        index = int(request_id.rsplit("-", 1)[1])
+        return self.beam_widths[index % len(self.beam_widths)]
 
     @property
     def levels(self):
