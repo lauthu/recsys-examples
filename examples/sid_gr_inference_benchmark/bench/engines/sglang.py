@@ -26,11 +26,13 @@ TOPK_OPT = "SGLANG_OPT_BEAM_TRIE_TOPK_LOGPROB"
 # That branch loads the trie output head only if config.json sets this key.
 TRIE_HEAD_KEY = "beam_trie_output_head"
 TRIE_CONFIG = "python/sglang/srt/beam_search/trie_config.py"
-# The beam width b5706db99 captures shared-context decode graphs for
-# (configs/solutions/vedantjh2_sglang_shared_graphs.yaml). Unset, the engine's
-# default applies (2000 on d3172ff5e): graphs at every captured row count it
-# divides. With mixed widths, only steps whose requests all have it replay them.
-SHARED_WIDTH = "SGLANG_BEAM_SHARED_CONTEXT_WIDTH"
+# The beam width of the shared-context decode graphs: the name the beam decode
+# graph runner reads (lauthu/sglang#12), then b5706db99's
+# (configs/solutions/vedantjh2_sglang_shared_graphs.yaml). With mixed widths, only
+# steps whose requests all have it replay them.
+SHARED_WIDTHS = ("SGLANG_BEAM_DECODE_GRAPH_WIDTH", "SGLANG_BEAM_SHARED_CONTEXT_WIDTH")
+# Without a trie that runner captures those graphs only with this capacity set.
+GRAPH_MAX_NEW_TOKENS = "SGLANG_BEAM_DECODE_GRAPH_MAX_NEW_TOKENS"
 # "2": shared-context decode graphs for any widths, padded to captured row counts;
 # "3": also for steps that hold ordinary requests (beam width 1) next to beams.
 # The values are levels of beam-width support; 1 (one width per step) has no mode.
@@ -323,24 +325,31 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
         level = solution.env.get(GRAPH_LEVEL, "0")
         if level not in ("0", "2", "3"):
             fail(f'{GRAPH_LEVEL} must be "0", "2" or "3"')
+        width = self.shared_width(solution.env)
+        # Without a catalog the engine's width-free graphs hold the dense LM head;
+        # ordinary requests join a beam graph (level 3) only with the trie head.
         if level != "0" and (
-            SHARED_WIDTH in solution.env
+            width is not None
             or not self.shared(solution.env)
-            or scenario.catalog is None
+            or (level == "3" and scenario.catalog is None)
         ):
             fail(
-                f"{GRAPH_LEVEL} {level} replaces {SHARED_WIDTH} and needs "
-                "shared-context attention and a catalog"
+                f"{GRAPH_LEVEL} {level} replaces {SHARED_WIDTHS[0]} and needs "
+                "shared-context attention and, at level 3, a catalog"
             )
-        width = solution.env.get(SHARED_WIDTH)
         if width is not None and (
             not self.shared(solution.env)
             or width != str(scenario.workload.beam_width)
-            or scenario.catalog is None
+            or (
+                scenario.catalog is None
+                and solution.env.get(GRAPH_MAX_NEW_TOKENS)
+                != str(scenario.workload.output_tokens)
+            )
         ):
             fail(
-                f"{SHARED_WIDTH} captures shared-context decode graphs only with "
-                f'{SHARED} "true", a catalog and the scenario\'s beam width'
+                f"{SHARED_WIDTHS[0]} captures shared-context decode graphs only with "
+                f'{SHARED} "true", the scenario\'s beam width and, without a '
+                f"catalog, {GRAPH_MAX_NEW_TOKENS} at the scenario's output tokens"
             )
         if scenario.catalog is None:  # native beam search: no trie output head
             if self.dense_head(solution.env):
@@ -375,8 +384,11 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
     def shared(self, env):
         return "true" in (env.get(SHARED, "false"), env.get(SHARED_ENABLE, "false"))
 
+    def shared_width(self, env):
+        return next((env[name] for name in SHARED_WIDTHS if name in env), None)
+
     def shared_graphs(self, env):
-        return SHARED_WIDTH in env or env.get(GRAPH_LEVEL, "0") != "0"
+        return self.shared_width(env) is not None or env.get(GRAPH_LEVEL, "0") != "0"
 
     def server_args(self, config, port):
         args = super().server_args(config, port)
@@ -445,7 +457,8 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
         # Under mixed widths, fixed-width graphs serve only steps whose requests
         # all have that width, which a run need not contain.
         width_graphs_optional = (
-            SHARED_WIDTH in config.solution.env and config.workload.beam_widths
+            self.shared_width(config.solution.env) is not None
+            and config.workload.beam_widths
         )
         # Steps of ordinary requests alone replay the ordinary decode graph, and
         # so do steps with beam and ordinary requests below level 3.
@@ -474,7 +487,7 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
                 problems.append("no decode forward replayed a shared-context CUDA graph")
         elif shared and beam_replays:
             problems.append(
-                f"decode forwards replayed CUDA graphs although {SHARED_WIDTH} is "
+                f"decode forwards replayed CUDA graphs although {SHARED_WIDTHS[0]} is "
                 "unset: the engine's default width divides a captured row count; "
                 "set it"
             )
@@ -535,8 +548,8 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
         else:
             text = "off: no catalog"
         state = "on" if self.shared(solution.env) else "off"
-        if SHARED_WIDTH in solution.env:
-            state += f" in CUDA graphs at width {solution.env[SHARED_WIDTH]}"
+        if self.shared_width(solution.env) is not None:
+            state += f" in CUDA graphs at width {self.shared_width(solution.env)}"
         elif solution.env.get(GRAPH_LEVEL) == "3":
             state += (
                 " in CUDA graphs for any widths and ordinary requests (padded row "
