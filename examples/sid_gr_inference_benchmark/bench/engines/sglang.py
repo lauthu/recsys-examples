@@ -48,6 +48,12 @@ GRAPH_LEVEL = "SGLANG_BEAM_DECODE_GRAPH_LEVEL"
 # Level 3 runs a step with beam and ordinary requests in a beam graph only up to
 # this many requests (the engine's default 64); larger steps take the ordinary path.
 MAX_MIXED = "SGLANG_BEAM_DECODE_GRAPH_MAX_MIXED_REQUESTS"
+# The settings that replaced the level in lauthu/sglang#13: the beam decode graph
+# switch without a fixed width is the old level 2, the mixed-batch switch the old
+# level 3, with its request cap under a new name.
+GRAPH_SWITCH = "SGLANG_ENABLE_BEAM_DECODE_GRAPH"
+MIXED_BATCH = "SGLANG_ENABLE_BEAM_DECODE_GRAPH_MIXED_BATCH"
+MAX_MIXED_BATCH = "SGLANG_BEAM_DECODE_GRAPH_MIXED_BATCH_MAX_REQUESTS"
 # BENCH_DECODE_GRAPH_SIZES=padded (experiment): capture the decode graph sizes of a
 # level 2 or 3 arm in an arm without the level, so a baseline pads ordinary and mixed
 # steps to the same row counts (its default list is the multiples of the beam width).
@@ -330,7 +336,7 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
                 fail(f'{name} must be "true" or "false"')
         if solution.env.get(GRAPH_SIZES, "padded") != "padded":
             fail(f'{GRAPH_SIZES} must be "padded" or unset')
-        level = solution.env.get(GRAPH_LEVEL, "0")
+        level = self.graph_level(solution.env)
         if level not in ("0", "2", "3"):
             fail(f'{GRAPH_LEVEL} must be "0", "2" or "3"')
         width = self.shared_width(solution.env)
@@ -398,13 +404,28 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
     def graph_max_new_tokens(self, env):
         return next((env[name] for name in GRAPH_MAX_NEW_TOKENS if name in env), None)
 
+    def graph_level(self, env):
+        """"0", "2" or "3": which batches the arm's shared-context decode graphs
+        take, from the level where the commit has it, else from the settings that
+        replaced it."""
+        if GRAPH_LEVEL in env:
+            return env[GRAPH_LEVEL]
+        if env.get(MIXED_BATCH, "false") == "true":
+            return "3"
+        width_free = (
+            env.get(GRAPH_SWITCH, "false") == "true"
+            and self.shared(env)
+            and self.shared_width(env) is None
+        )
+        return "2" if width_free else "0"
+
     def shared_graphs(self, env):
-        return self.shared_width(env) is not None or env.get(GRAPH_LEVEL, "0") != "0"
+        return self.shared_width(env) is not None or self.graph_level(env) != "0"
 
     def server_args(self, config, port):
         args = super().server_args(config, port)
         env = config.solution.env
-        if env.get(GRAPH_LEVEL, "0") != "0" or env.get(GRAPH_SIZES) == "padded":
+        if self.graph_level(env) != "0" or env.get(GRAPH_SIZES) == "padded":
             args["cuda_graph_bs_decode"] = padded_row_counts(
                 max(config.workload.levels) * config.workload.beam_width
             )
@@ -485,7 +506,7 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
             counters["vedantjh2.beam_decode"]
             - (
                 0
-                if config.solution.env.get(GRAPH_LEVEL) == "3"
+                if self.graph_level(config.solution.env) == "3"
                 else counters["vedantjh2.mixed_decode"]
             )
             if ordinary
@@ -528,8 +549,9 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
                 "trie output head"
             )
         env = config.solution.env
-        if env.get(GRAPH_LEVEL, "0") == "3":
-            fits = max(config.workload.levels) <= int(env.get(MAX_MIXED, "64"))
+        if self.graph_level(env) == "3":
+            cap = env.get(MAX_MIXED_BATCH, env.get(MAX_MIXED, "64"))
+            fits = max(config.workload.levels) <= int(cap)
             if fits and mixed_compact != mixed:
                 problems.append(
                     "not every decode forward with beam and ordinary requests used "
@@ -561,7 +583,7 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
         state = "on" if self.shared(solution.env) else "off"
         if self.shared_width(solution.env) is not None:
             state += f" in CUDA graphs at width {self.shared_width(solution.env)}"
-        elif solution.env.get(GRAPH_LEVEL) == "3":
+        elif self.graph_level(solution.env) == "3":
             state += (
                 " in CUDA graphs for any widths and ordinary requests (padded row "
                 "counts)"
