@@ -26,13 +26,21 @@ TOPK_OPT = "SGLANG_OPT_BEAM_TRIE_TOPK_LOGPROB"
 # That branch loads the trie output head only if config.json sets this key.
 TRIE_HEAD_KEY = "beam_trie_output_head"
 TRIE_CONFIG = "python/sglang/srt/beam_search/trie_config.py"
-# The beam width of the shared-context decode graphs: the name the beam decode
-# graph runner reads (lauthu/sglang#12), then b5706db99's
-# (configs/solutions/vedantjh2_sglang_shared_graphs.yaml). With mixed widths, only
-# steps whose requests all have it replay them.
-SHARED_WIDTHS = ("SGLANG_BEAM_DECODE_GRAPH_WIDTH", "SGLANG_BEAM_SHARED_CONTEXT_WIDTH")
-# Without a trie that runner captures those graphs only with this capacity set.
-GRAPH_MAX_NEW_TOKENS = "SGLANG_BEAM_DECODE_GRAPH_MAX_NEW_TOKENS"
+# The beam width of the shared-context decode graphs: the names the beam decode
+# graph runner reads (lauthu/sglang#12 from 71327b5db9, then up to f213b363e3),
+# then b5706db99's (configs/solutions/vedantjh2_sglang_shared_graphs.yaml). With
+# mixed widths, only steps whose requests all have it replay them.
+SHARED_WIDTHS = (
+    "SGLANG_BEAM_DECODE_GRAPH_FIXED_WIDTH",
+    "SGLANG_BEAM_DECODE_GRAPH_WIDTH",
+    "SGLANG_BEAM_SHARED_CONTEXT_WIDTH",
+)
+# Without a trie that runner captures those graphs only with this capacity set
+# (the name from 71327b5db9, then the one up to f213b363e3).
+GRAPH_MAX_NEW_TOKENS = (
+    "SGLANG_BEAM_DECODE_GRAPH_FIXED_WIDTH_MAX_NEW_TOKENS",
+    "SGLANG_BEAM_DECODE_GRAPH_MAX_NEW_TOKENS",
+)
 # "2": shared-context decode graphs for any widths, padded to captured row counts;
 # "3": also for steps that hold ordinary requests (beam width 1) next to beams.
 # The values are levels of beam-width support; 1 (one width per step) has no mode.
@@ -342,14 +350,14 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
             or width != str(scenario.workload.beam_width)
             or (
                 scenario.catalog is None
-                and solution.env.get(GRAPH_MAX_NEW_TOKENS)
+                and self.graph_max_new_tokens(solution.env)
                 != str(scenario.workload.output_tokens)
             )
         ):
             fail(
                 f"{SHARED_WIDTHS[0]} captures shared-context decode graphs only with "
                 f'{SHARED} "true", the scenario\'s beam width and, without a '
-                f"catalog, {GRAPH_MAX_NEW_TOKENS} at the scenario's output tokens"
+                f"catalog, {GRAPH_MAX_NEW_TOKENS[0]} at the scenario's output tokens"
             )
         if scenario.catalog is None:  # native beam search: no trie output head
             if self.dense_head(solution.env):
@@ -386,6 +394,9 @@ class Vedantjh2SGLangAdapter(NativeSGLangAdapter):
 
     def shared_width(self, env):
         return next((env[name] for name in SHARED_WIDTHS if name in env), None)
+
+    def graph_max_new_tokens(self, env):
+        return next((env[name] for name in GRAPH_MAX_NEW_TOKENS if name in env), None)
 
     def shared_graphs(self, env):
         return self.shared_width(env) is not None or env.get(GRAPH_LEVEL, "0") != "0"
