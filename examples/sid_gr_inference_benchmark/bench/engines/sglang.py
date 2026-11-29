@@ -36,8 +36,10 @@ SHARED_WIDTHS = (
     "SGLANG_BEAM_SHARED_CONTEXT_WIDTH",
 )
 # Without a trie that runner captures those graphs only with this capacity set
-# (the name from 71327b5db9, then the one up to f213b363e3).
+# (upstream's name since sgl-project/sglang#53659, the name from 71327b5db9, then
+# the one up to f213b363e3).
 GRAPH_MAX_NEW_TOKENS = (
+    "SGLANG_BEAM_DECODE_GRAPH_NEW_TOKEN_CAPACITY",
     "SGLANG_BEAM_DECODE_GRAPH_FIXED_WIDTH_MAX_NEW_TOKENS",
     "SGLANG_BEAM_DECODE_GRAPH_MAX_NEW_TOKENS",
 )
