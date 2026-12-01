@@ -147,6 +147,18 @@ def length_view(everything):
     return rows
 
 
+def package_rows(everything):
+    """[(package, [each engine's version])] of the packages whose versions
+    differ between the engines, among the packages every engine's server
+    reports (each launcher asks for its own list); None: not installed. A
+    difference between engines on different packages is not only their code's.
+    """
+    reported = [results["rounds"][0]["runtime"]["packages"] for results in everything]
+    shared = set(reported[0]).intersection(*reported[1:])
+    rows = [(package, [found[package] for found in reported]) for package in shared]
+    return sorted(row for row in rows if len(set(row[1])) > 1)
+
+
 def gpu_rows(everything, names):
     """Kernel time per request of each engine's captures; under load, over each
     request's own time in the server."""
@@ -215,6 +227,7 @@ def view(everything, names, baseline):
             }
             for name, results in zip(names, everything)
         ],
+        "packages": package_rows(everything),
         "model_pin": first["manifest"]["model"],
     }
 

@@ -23,7 +23,7 @@ CONFIGS = (
     "sglang",
 )
 SID, PUBLIC = CONFIGS
-SCENARIOS = ("qwen3_0_6b", "qwen3_1_7b", "qwen3_4b", "qwen3_0_6b_load")
+SCENARIOS = ("qwen3_0_6b", "qwen3_0_6b_load")
 
 
 def path(name):

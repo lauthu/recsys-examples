@@ -411,30 +411,6 @@ def experiment_runs(args, experiment, scenario):
     return runs
 
 
-def check_same_packages(runs):
-    """Arms of one engine must run on the same package versions: otherwise a
-    difference between them is not only the code's. Each arm's first server
-    reports its versions, so this is called after every server of round 1."""
-    reported = {}
-    for run in runs:
-        result = run.work / "round_1/result.json"
-        if not result.exists():
-            continue
-        packages = read_json(result)["runtime"]["packages"]
-        name, first = reported.setdefault(run.adapter.name, (run.name, packages))
-        differing = sorted(
-            f"{package} {first.get(package)} and {packages.get(package)}"
-            for package in first.keys() | packages.keys()
-            if first.get(package) != packages.get(package)
-        )
-        if differing:
-            fail(
-                f"arms {name} and {run.name} run different package versions: "
-                f"{'; '.join(differing)}. Build their images together, or one on "
-                "the other (`base` in the image file)"
-            )
-
-
 def schedule(runs, scenario, alternate):
     """The server processes of the invocation, in order, as (run, phase).
 
@@ -548,8 +524,6 @@ def main(argv=None):
     for run, phase in steps:
         print(f"== {run.name} {phase}", flush=True)
         run_phase(args, run, phase)
-        if experiment and phase == "round_1":
-            check_same_packages(runs)
     for run in runs:
         finish_run(args, run, prepared[run.name], model_config, rows, model, invocation)
     if len(runs) > 1:

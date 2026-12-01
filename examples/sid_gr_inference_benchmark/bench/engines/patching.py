@@ -1,8 +1,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Declared patches: how the launchers (*_server.py) change an engine's server.
+"""Declared patches: how the launchers (sglang.py, sid_gr_server.py) change an
+engine's server.
 
-Each launcher lists every method it patches in one PATCHES table, so the full
+Each launcher lists every method it patches in patches(), so the full
 difference from the engine's native server is in one place. Every hook follows
 the same rules:
 
@@ -11,8 +12,10 @@ the same rules:
 - it never synchronizes the GPU.
 
 apply() installs the entries for this run kind. A missing target stops the
-server, so a new engine revision cannot silently skip a patch. Each applied
-patch is printed to the server log.
+server, so a new engine revision cannot silently skip a patch. The exception
+is a patch marked `optional`: it marks code that only some commits of the
+engine have, and is skipped where the target's module does not exist. Each
+applied and each skipped patch is printed to the server log.
 
 configuration() builds the GET /pilot/config snapshot that both launchers serve:
 the server's own settings and its environment, made JSON-safe, with the text
@@ -22,6 +25,8 @@ rule to the solution's settings (bench/outputs/results.py).
 
 import functools
 import importlib
+import importlib.util
+import sys
 import types
 from typing import Callable, NamedTuple
 
@@ -36,6 +41,10 @@ class Patch(NamedTuple):
     hook: Callable  # hook(original) -> replacement
     adds: str  # what the patch adds, for readers and the server log
     profile_only: bool = False  # only in the profiled process (BENCH_PROFILE=1)
+    # The target's module exists only at some commits of the engine: skip the
+    # patch where it does not. A module that exists without the target still
+    # stops the server.
+    optional: bool = False
 
 
 def wrap(owner, name, hook, target):
@@ -60,14 +69,33 @@ def selected(patches, profile):
     return [patch for patch in patches if profile or not patch.profile_only]
 
 
+def has_module(target):
+    """Whether the module of a patch target exists in this engine."""
+    module = target.partition(":")[0]
+    if module in sys.modules:
+        return True
+    try:
+        return importlib.util.find_spec(module) is not None
+    except ModuleNotFoundError:  # a parent is missing or is not a package
+        return False
+
+
 def apply(patches, profile):
-    """Install the selected patches and return them."""
-    chosen = selected(patches, profile)
-    for patch in chosen:
-        wrap(*resolve(patch.target), patch.hook, patch.target)
+    """Install the selected patches and return the installed ones."""
+    installed = []
+    for patch in selected(patches, profile):
         kind = "profile" if patch.profile_only else "always"
+        if patch.optional and not has_module(patch.target):
+            print(
+                f"[bench] skipped {patch.target} ({kind}): this engine has no "
+                "such module",
+                flush=True,
+            )
+            continue
+        wrap(*resolve(patch.target), patch.hook, patch.target)
         print(f"[bench] patched {patch.target} ({kind}): {patch.adds}", flush=True)
-    return chosen
+        installed.append(patch)
+    return installed
 
 
 def plain(value, depth=0):

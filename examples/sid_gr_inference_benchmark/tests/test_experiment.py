@@ -12,7 +12,6 @@ import run_benchmark as runner
 import yaml
 from bench import config as configs
 from bench import engines
-from bench.common import write_json
 from bench.engines.patching import redacted
 from bench.outputs import summary
 from tests.test_run_benchmark import arguments, path, shipped
@@ -121,16 +120,37 @@ def test_shipped_solutions_are_saved_with_every_value():
 
 
 def test_the_sglang_solutions_share_their_server_settings():
-    """Their files say so: they differ in image and environment, and the ones
-    for a large model in the share of GPU memory SGLang reserves."""
+    """Their files say so: the solutions with shared-context attention differ
+    in image and environment, the two with GR paged attention in neither, and
+    the ones for a large model in the share of GPU memory SGLang reserves."""
     files = sorted((CONFIGS / "solutions").glob("sglang*.yaml"))
-    assert len(files) == 13
-    first = configs.load_solution(files[0], shipped())[1].server_settings
+    assert len(files) == 11
+    shared = {}  # {attention: the settings its files share}
     for file in files:
         settings = configs.load_solution(file, shipped())[1].server_settings
         large = "mem_085" in file.name
         assert settings["mem_fraction_static"] == (0.85 if large else 0.7), file.name
-        assert {**settings, "mem_fraction_static": 0.7} == first, file.name
+        attention = "gr_paged" if "gr_paged" in file.name else "shared_context"
+        settings = {**settings, "mem_fraction_static": 0.7}
+        assert shared.setdefault(attention, settings) == settings, file.name
+    assert shared["gr_paged"]["page_size"] == 16
+    assert shared["shared_context"]["page_size"] == 1
+
+
+def test_fixed_width_decode_graphs_get_their_token_capacity_without_a_trie():
+    """Without a catalog, SGLang's fixed-width decode graphs need the number of
+    new tokens they hold. Without it the arm decodes eagerly, and the report
+    would only say so."""
+    for file in EXPERIMENTS:
+        experiment = configs.load_experiment(file)
+        scenario = configs.load_scenario(CONFIGS / experiment.scenario)
+        if scenario.catalog is not None:
+            continue
+        for arm in experiment.arms:
+            env = configs.load_solution(CONFIGS / arm.solution, scenario)[1].env
+            if "SGLANG_BEAM_DECODE_GRAPH_FIXED_WIDTH" in env:
+                capacity = env.get("SGLANG_BEAM_DECODE_GRAPH_NEW_TOKEN_CAPACITY")
+                assert capacity == str(scenario.workload.output_tokens), arm.name
 
 
 def test_each_arm_is_one_solution(files):
@@ -275,25 +295,6 @@ def test_an_experiment_excludes_scenario_and_solution_options(files, capsys):
     with pytest.raises(SystemExit):
         runner.parse_args(argv)
     assert "names its own scenario" in capsys.readouterr().err
-
-
-def test_arms_of_one_engine_must_report_the_same_package_versions(tmp_path):
-    """Images built apart can hold different dependencies; then a difference
-    between two arms is not only the code's."""
-
-    def run(name, engine, torch):
-        work = tmp_path / name / ".work"
-        if torch:  # its first server has reported its packages
-            result = {"runtime": {"packages": {"torch": torch, "triton": "3.0"}}}
-            write_json(work / "round_1/result.json", result)
-        return SimpleNamespace(name=name, adapter=engines.get(engine), work=work)
-
-    same = [run("a", "sglang", "2.14"), run("b", "sglang", "2.14")]
-    runner.check_same_packages(same + [run("not-started", "sglang", None)])
-    # Another engine brings its own dependencies.
-    runner.check_same_packages(same + [run("c", "sid-gr", "2.11")])
-    with pytest.raises(ValueError, match="arms a and d run different package versions"):
-        runner.check_same_packages(same + [run("d", "sglang", "2.15")])
 
 
 # ---- image files ----------------------------------------------------------------

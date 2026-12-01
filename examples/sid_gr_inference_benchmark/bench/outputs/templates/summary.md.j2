@@ -19,6 +19,9 @@
 {% if refresh %}
 - **Noise floor:** {{ refresh | code }} is the baseline measured again in every round, so its change against the baseline is what this run cannot tell apart. A change is beyond the noise floor when it is larger than both ends of that interval.
 {% endif %}
+{% if packages %}
+- **Packages:** the engines ran on different versions of {{ packages | map("first") | join(", ") }} ([Versions](#versions)), so a difference between them is not only their code's.
+{% endif %}
 {% if busy or busy_at_start %}
 - **The machine: these numbers were measured next to other work or on a GPU below its clocks.**{% if busy_at_start %} Before the first server: {{ busy_at_start | join("; ") }}.{% endif %}{% for name, phase, why in busy %} {{ name }} {{ phase }}: {{ why }}.{% endfor +%}
 {% else %}
@@ -118,4 +121,14 @@ Over the measured requests of each engine's first round{{ ", at each concurrency
 | {{ row.name }} | {{ row.title }} | {{ row.image.source.url.removeprefix("https://github.com/") }} {{ row.image.source.commit[:12] | code }} | {{ row.image.name | code }}, ID {{ row.image.id.removeprefix("sha256:")[:12] | code }} | {{ "yes" if row.image.enforced else "**no**" }} |
 {% endfor %}
 
+{% if packages %}
+| Package |{% for engine in engines %} {{ engine.name }} |{% endfor +%}
+| --- |{% for engine in engines %} --- |{% endfor +%}
+{% for package, found in packages %}
+| {{ package }} |{% for version in found %} {{ version or "–" }} |{% endfor +%}
+{% endfor %}
+
+The packages whose versions differ between the engines, among those every engine's server reports; "–": not installed. Each engine's report lists what its server reports.
+
+{% endif %}
 Model {{ model_pin.id }} @ {{ model_pin.revision[:12] | code }}; each engine's report holds its full manifest.

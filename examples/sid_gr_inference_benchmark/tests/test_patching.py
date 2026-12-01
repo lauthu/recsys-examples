@@ -17,6 +17,7 @@ from bench.engines.patching import (
     Patch,
     apply,
     configuration,
+    has_module,
     plain,
     redacted,
     selected,
@@ -120,6 +121,49 @@ def test_selection_by_run_kind():
 def test_a_missing_target_stops_the_server(fake_engine):
     with pytest.raises(RuntimeError, match="fake_engine:Server.gone is missing"):
         apply([Patch("fake_engine:Server.gone", lambda f: f, "")], profile=False)
+
+
+def test_an_optional_patch_is_skipped_only_where_its_module_is_missing(
+    tmp_path, monkeypatch, capsys
+):
+    """Code that only some commits of an engine have: no module, no patch. A
+    module that exists without the target is a renamed method, which must not
+    pass unnoticed."""
+    package = tmp_path / "engine_at_a_commit"  # a package with one module
+    package.mkdir()
+    (package / "__init__.py").write_text("")
+    (package / "kernel.py").write_text("def run(x):\n    return x + 1\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    calls = []
+
+    def optional(target):
+        return Patch(target, counting(calls), "", optional=True)
+
+    absent = optional("engine_at_a_commit.other_kernel:run")
+    present = optional("engine_at_a_commit.kernel:run")
+    assert has_module(present.target) and not has_module(absent.target)
+    assert not has_module("no_such_package.module:function")
+    assert apply([absent, present], profile=False) == [present]
+    import engine_at_a_commit.kernel as kernel
+
+    assert kernel.run(3) == 4 and len(calls) == 1
+    out = capsys.readouterr().out
+    assert "[bench] skipped engine_at_a_commit.other_kernel:run (always)" in out
+    with pytest.raises(RuntimeError, match="kernel:gone is missing"):
+        apply([optional("engine_at_a_commit.kernel:gone")], profile=False)
+
+
+def test_the_sglang_sections_of_optional_code_are_marked_optional():
+    """Shared-context attention, the trie output head and GR paged attention
+    exist only at some commits of SGLang; every other patch is required."""
+    optional = [p.target for p in sglang_server.patches() if p.optional]
+    assert [target.rsplit(".", 1)[1] for target in optional] == [
+        "shared_context_attention:forward",
+        "project_mixed",
+        "_decode_attention",
+    ]
+    assert all(p.profile_only for p in sglang_server.patches() if p.optional)
+    assert not any(p.optional for p in sid_gr_server.patches())
 
 
 TABLES = [

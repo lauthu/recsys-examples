@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Upstream SGLang: what the benchmark knows about it, and the launcher of its
-server.
+"""SGLang, upstream or a fork: what the benchmark knows about it, and the
+launcher of its server.
 
 - SGLangAdapter tells the runner, the client and the reports how to configure,
   call and check SGLang. It runs on the host and in the client.
@@ -34,7 +34,7 @@ Different, and nothing else
     only in the profiled process and push NVTX ranges only while a capture is
     active.
 
-server.log lists every applied patch at startup.
+server.log lists every applied and every skipped patch at startup.
 """
 
 import argparse
@@ -83,15 +83,17 @@ COUNTERS = """forward.prefill.graph forward.prefill.eager forward.decode.graph
 
 
 class SGLangAdapter(Adapter):
-    """SGLang with its native `beam_width` API, at a commit that has the trie
-    output head and shared-context attention.
+    """SGLang with its native `beam_width` API: upstream `main`, a pull
+    request's branch or a fork.
 
     Supported scenarios:
     - beam search over the whole vocabulary (no catalog);
-    - beams constrained to a catalog: the benchmark writes the trie output
-      head's file and opts the checkpoint copy in;
+    - beams constrained to a catalog, at a commit that has the trie output
+      head: the benchmark writes the head's file and opts the checkpoint copy
+      in;
     - requests of several beam widths, and ordinary requests (beam width 1),
-      which decode greedily and need not be catalog items.
+      which decode greedily and need not be catalog items; not with an
+      attention backend that takes beam requests only.
 
     The adapter reads no beam-search setting of the engine by name. A solution
     passes them in `env` and `server_settings`; the report says how many
@@ -229,36 +231,30 @@ class SGLangAdapter(Adapter):
             "sampling_params": params,
         }
 
-    def beams(self, response, rid):
+    def beams(self, response, rid, runtime):
         meta = response["meta_info"]
         if meta.get("id") != rid:
             fail(f"response does not belong to {rid}")
         if "beam_results" not in meta:  # an ordinary request: one unscored sequence
             return [(response["output_ids"], 0.0)]
+        # SGLang reports a beam's cumulative log-probability divided by
+        # len(tokens) ** length_penalty; scores here are cumulative. The penalty
+        # is the server's: 1 upstream (the mean per token), 0 in a fork's GR mode.
+        penalty = runtime["length_penalty"]
         result = []
         for beam in meta["beam_results"]:
-            tokens, mean = beam["output_ids"], float(
-                beam["meta_info"]["sequence_score"]
-            )
-            # SGLang reports mean logprob per generated token; scores here are sums.
-            result.append((tokens, mean * len(tokens)))
+            tokens = beam["output_ids"]
+            score = float(beam["meta_info"]["sequence_score"])
+            result.append((tokens, score * len(tokens) ** penalty))
         return result
 
     def catalog_status(self, port, runtime):
         return runtime.get("catalog")
 
-    def check_counters(self, config, counters, requests, runtime):
+    def check_counters(self, config, counters, requests):
         """The trie output head must decode exactly when the scenario has a
         catalog."""
-        problems = []
-        # Scores are the mean log-probability times the length only at penalty 1;
-        # the penalty is known once a beam request has finished.
-        if requests and runtime["length_penalty"] != 1.0:
-            problems.append(
-                f"length penalty {runtime['length_penalty']} breaks mean-to-sum "
-                "score conversion"
-            )
-        problems += trie_head_problems(config.catalog_items, counters, requests)
+        problems = trie_head_problems(config.catalog_items, counters, requests)
         if problems:
             raise RuntimeError("sglang check failed: " + "; ".join(problems))
 
@@ -470,8 +466,9 @@ def patches():
         Patch(
             "sglang.srt.beam_search.beam_group:BeamGroup.finalize",
             record_finalize,
-            "records length_penalty and device beam history; NVTX section "
-            "`beam_history` when profiling",
+            "records length_penalty, which turns reported scores into cumulative "
+            "ones, and device beam history; NVTX section `beam_history` when "
+            "profiling",
         ),
         # Profile only: capture state, then NVTX phases and sections.
         Patch(
@@ -529,8 +526,15 @@ def patches():
             "ends the NVTX step window after the step's results (marking steps)",
             profile_only=True,
         ),
+        # Sections of code that only some commits have.
         *(
-            Patch(target, section(label), f"NVTX section `{label}`", profile_only=True)
+            Patch(
+                target,
+                section(label),
+                f"NVTX section `{label}`",
+                profile_only=True,
+                optional=True,
+            )
             for target, label in (
                 (
                     "sglang.srt.beam_search.shared_context_attention:forward",
@@ -540,6 +544,11 @@ def patches():
                     "sglang.srt.beam_search.trie_output_head"
                     ":BeamTrieOutputHead.project_mixed",
                     "trie_output_head",
+                ),
+                (
+                    "sglang.srt.layers.attention.gr_paged_backend"
+                    ":GRPagedAttentionBackend._decode_attention",
+                    "gr_paged_attention",
                 ),
             )
         ),

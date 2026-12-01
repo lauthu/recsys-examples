@@ -83,7 +83,7 @@ class SidGrAdapter(Adapter):
             "sampling_params": params,
         }
 
-    def beams(self, response, rid):
+    def beams(self, response, rid, runtime):
         meta = response["meta_info"]
         if meta.get("request_id") != rid:
             fail(f"response does not belong to {rid}")
@@ -100,7 +100,7 @@ class SidGrAdapter(Adapter):
             "items": status.get("item_count"),
         }
 
-    def check_counters(self, config, counters, requests, runtime):
+    def check_counters(self, config, counters, requests):
         # SID-GR keys its CUDA graphs by prompt length and captures them only at
         # startup; a capture during measured requests would land in their latency.
         captures = counters.get("prefill.graph_captures")

@@ -208,7 +208,7 @@ def test_the_adapter_checks_the_counters_against_the_run_config(tmp_path, monkey
     adapter = engines.get("sid-gr")
     monkeypatch.setattr(adapter, "check_counters", lambda *args: seen.append(args))
     result = run_fake(tmp_path, monkeypatch)
-    ((config, counters, requests, runtime),) = seen
+    ((config, counters, requests),) = seen
     assert isinstance(config, RunConfig) and config.catalog_items == len(PATHS)
     assert requests == 3 and counters == result["counters"]
     assert result["config"]["settings"] == {"beam_width": 4}
@@ -261,10 +261,15 @@ def measured_level(monkeypatch, timed, profile=False):
     def send_all(port, adapter, rows, workload, concurrency):
         return [({}, sent, replied) for sent, replied in timed]
 
+    def validate(adapter, config, row, response, paths, runtime):
+        checked_with.append(runtime["counters"])
+        return [([1, 2, 3], -1.0)]
+
     runtime = {"counters": {"forwards": 5}, "requests": {}, "steps": []}
+    checked_with = []
     monkeypatch.setattr(client, "send_all", send_all)
     monkeypatch.setattr(client, "call", lambda *args, **kwargs: dict(runtime))
-    monkeypatch.setattr(client, "validate", lambda *args: [([1, 2, 3], -1.0)])
+    monkeypatch.setattr(client, "validate", validate)
     monkeypatch.setattr(client, "timeline", lambda *args: ({}, []))
     rows = [{"request_id": f"request-{i}"} for i in range(len(timed))]
     before = {"counters": {"forwards": 2}}
@@ -273,7 +278,23 @@ def measured_level(monkeypatch, timed, profile=False):
         adapter, config, 8000, rows, 2, profile, None, before
     )
     assert counters == {"forwards": 3} and len(beams) == len(timed)
+    # Each reply is checked with the server's runtime after the measured requests.
+    assert checked_with == [{"forwards": 5}] * len(timed)
     return level, calls
+
+
+def test_warmup_replies_are_checked_with_the_runtime_after_them(monkeypatch):
+    """An adapter reads a reply with what the server reports after it, such as
+    SGLang's length penalty, which the server knows once a beam request ends."""
+    after_warmups = {"counters": {}, "dtype": "bfloat16", "length_penalty": 1.0}
+    checked_with = []
+    monkeypatch.setattr(client, "send_all", lambda *args: [({}, 0, 1), ({}, 1, 2)])
+    monkeypatch.setattr(client, "call", lambda *args, **kwargs: after_warmups)
+    monkeypatch.setattr(client, "check_server", lambda *args: None)
+    monkeypatch.setattr(client, "validate", lambda *args: checked_with.append(args[-1]))
+    rows = [{"request_id": "request-0"}, {"request_id": "request-1"}]
+    before = client.warm_up(None, run_config(), 8000, rows, 1, None)
+    assert before is after_warmups and checked_with == [after_warmups] * 2
 
 
 def test_a_level_lasts_from_its_first_send_to_its_last_reply(monkeypatch):
@@ -475,31 +496,25 @@ def test_sglang_server_gc_is_frozen_once_ready(monkeypatch, answer, frozen):
 
 
 def test_sglang_scores_are_converted_to_cumulative_logprob():
+    """SGLang reports the cumulative log-probability over the token count to
+    the power of its length penalty; the server says which penalty it scored
+    with: 1 upstream, the mean per token, and 0 in a fork's GR mode, the sum."""
     beam = {"output_ids": [1, 2, 3], "meta_info": {"sequence_score": -0.5}}
     response = {"meta_info": {"id": "r", "beam_results": [beam]}}
     adapter = engines.get("sglang")
-    assert adapter.beams(response, "r") == [([1, 2, 3], -1.5)]
+    mean, total = {"length_penalty": 1.0}, {"length_penalty": 0.0}
+    assert adapter.beams(response, "r", mean) == [([1, 2, 3], -1.5)]
+    assert adapter.beams(response, "r", total) == [([1, 2, 3], -0.5)]
     with pytest.raises(ValueError, match="does not belong"):
-        adapter.beams(response, "other")
+        adapter.beams(response, "other", mean)
 
 
-def test_sglang_checks_the_length_penalty_only_of_beam_requests():
-    """Only a finished beam request reports its length penalty; a run of
-    ordinary requests alone has none to check."""
-    config, counters = run_config("sglang"), sglang_counters(**NO_CATALOG)
-    engines.get("sglang").check_counters(config, counters, 0, {"length_penalty": None})
-
-
-def test_sglang_uses_native_beam_width_and_checks_the_length_penalty():
+def test_sglang_uses_native_beam_width():
     adapter = engines.get("sglang")
     row = {"request_id": "r", "input_ids": [1]}
     params = adapter.payload(row, WORKLOAD)["sampling_params"]
     assert params["beam_width"] == 4 and params["n"] == 4
     assert "use_beam_search" not in params
-    config, counters = run_config("sglang"), sglang_counters(**NO_CATALOG)
-    adapter.check_counters(config, counters, 4, {"length_penalty": 1.0})
-    with pytest.raises(RuntimeError, match="length penalty"):
-        adapter.check_counters(config, counters, 4, {"length_penalty": 0.5})
 
 
 @pytest.mark.parametrize(
@@ -577,7 +592,8 @@ def test_a_step_may_end_after_the_handler_returned():
 def test_sglang_takes_width_one_as_an_ordinary_request():
     """A width-1 request is no beam request in SGLang's native API: it decodes
     greedily, its reply carries no beam results, and its tokens need not be a
-    catalog item, while a beam request's still must be."""
+    catalog item, while a beam request's still must be. Only a finished beam
+    request reports its length penalty, and an ordinary reply needs none."""
     adapter = engines.get("sglang")
     workload = dataclasses.replace(WORKLOAD, beam_widths=[1, 4])
     ordinary = {"request_id": "request-0", "input_ids": [1]}
@@ -589,7 +605,8 @@ def test_sglang_takes_width_one_as_an_ordinary_request():
     config = run_config("sglang", workload=workload, catalog_items=1)
     paths = {(7, 8, 9): "item"}
     reply = {"output_ids": [1, 2, 3], "meta_info": {"id": "request-0"}}
-    result = client.validate(adapter, config, ordinary, reply, paths)
+    no_beams_yet = {"length_penalty": None}
+    result = client.validate(adapter, config, ordinary, reply, paths, no_beams_yet)
     assert result == [([1, 2, 3], 0.0)]
     beams = [
         {"output_ids": [i, 2, 3], "meta_info": {"sequence_score": -float(i)}}
@@ -597,7 +614,7 @@ def test_sglang_takes_width_one_as_an_ordinary_request():
     ]
     reply = {"meta_info": {"id": "request-1", "beam_results": beams}}
     with pytest.raises(ValueError, match="outside the catalog"):
-        client.validate(adapter, config, beam, reply, paths)
+        client.validate(adapter, config, beam, reply, paths, {"length_penalty": 1.0})
 
 
 def sglang_counters(**changes):
@@ -636,19 +653,17 @@ def test_sglang_with_a_catalog_needs_the_trie_output_head_in_every_beam_batch(
     config = run_config("sglang", catalog_items=256)
     check = engines.get("sglang").check_counters
     if message is None:
-        check(config, sglang_counters(**changes), 4, {"length_penalty": 1.0})
+        check(config, sglang_counters(**changes), 4)
     else:
         with pytest.raises(RuntimeError, match=message):
-            check(config, sglang_counters(**changes), 4, {"length_penalty": 1.0})
+            check(config, sglang_counters(**changes), 4)
 
 
 def test_sglang_without_a_catalog_must_not_run_the_trie_output_head():
     check = engines.get("sglang").check_counters
     with pytest.raises(RuntimeError, match="ran without a catalog"):
-        check(run_config("sglang"), sglang_counters(), 4, {"length_penalty": 1.0})
-    check(
-        run_config("sglang"), sglang_counters(**NO_CATALOG), 4, {"length_penalty": 1.0}
-    )
+        check(run_config("sglang"), sglang_counters(), 4)
+    check(run_config("sglang"), sglang_counters(**NO_CATALOG), 4)
 
 
 @pytest.mark.parametrize(
@@ -665,6 +680,6 @@ def test_sglang_lets_a_batch_with_ordinary_requests_use_either_head(pure, mixed,
     check = engines.get("sglang").check_counters
     if fails:
         with pytest.raises(RuntimeError, match="decoded 7 of the 8 batches"):
-            check(config, counters, 4, {"length_penalty": 1.0})
+            check(config, counters, 4)
     else:
-        check(config, counters, 4, {"length_penalty": 1.0})
+        check(config, counters, 4)

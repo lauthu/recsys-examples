@@ -205,9 +205,10 @@ def machine():
     return {"gpu": name, "gpu_uuid": uuid, "driver": driver, "cpu": cpu}
 
 
-def validate(adapter, config, row, response, paths):
-    """Check one response; with a catalog, every beam must be a catalog item."""
-    result = adapter.beams(response, row["request_id"])
+def validate(adapter, config, row, response, paths, runtime):
+    """Check one response; with a catalog, every beam must be a catalog item.
+    `runtime` is the server's /pilot/runtime snapshot taken after the reply."""
+    result = adapter.beams(response, row["request_id"], runtime)
     check(
         result,
         config.workload,
@@ -263,10 +264,10 @@ def warm_up(adapter, config, port, rows, concurrency, paths):
     """Send one concurrency's unmeasured requests and check their replies and
     the server; returns the server's runtime before the measured requests."""
     warm = send_all(port, adapter, rows, config.workload, concurrency)
-    for row, (response, *_) in zip(rows, warm):
-        validate(adapter, config, row, response, paths)
     # Also takes the warmups' request and step times, which are dropped.
     before = call(port, "GET", "/pilot/runtime")
+    for row, (response, *_) in zip(rows, warm):
+        validate(adapter, config, row, response, paths, before)
     check_server(adapter, config, port, before)
     return before
 
@@ -306,7 +307,7 @@ def measure(adapter, config, port, rows, concurrency, profile, paths, before):
     }
     # Output checks run after timing so they never delay the next request.
     beams = {
-        row["request_id"]: validate(adapter, config, row, response, paths)
+        row["request_id"]: validate(adapter, config, row, response, paths, after)
         for row, (response, *_) in zip(rows, timed)
     }
     phases, steps = timeline(rows, timed, after, workload.output_tokens)
@@ -393,7 +394,7 @@ def run(config, name, work=Path("/work")):
                 outputs[str(concurrency)] = beams
         # Once, after timing: the server's full settings and its environment.
         server_config = call(port, "GET", "/pilot/config")
-        adapter.check_counters(config, counters, beam_requests, after)
+        adapter.check_counters(config, counters, beam_requests)
         result.update(runtime=after, counters=counters)
         result["catalog_beams"] = catalog_beams if paths is not None else None
         result.update(config=server_config, server_command=argv)

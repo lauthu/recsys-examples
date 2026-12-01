@@ -12,6 +12,9 @@ env:
   SGLANG_ENABLE_BEAM_SHARED_CONTEXT_ATTENTION: "true"
   SGLANG_ENABLE_BEAM_DECODE_GRAPH: "true"
   SGLANG_BEAM_DECODE_GRAPH_FIXED_WIDTH: "256"
+  # Without a trie the graphs need the number of new tokens they hold; with
+  # one, SGLang takes it from the trie.
+  SGLANG_BEAM_DECODE_GRAPH_NEW_TOKEN_CAPACITY: "3"
   # The attention kernel reads the prompt's keys and values in splits.
   SGLANG_USE_BEAM_SHARED_CONTEXT_SPLIT_KV: "true"
 

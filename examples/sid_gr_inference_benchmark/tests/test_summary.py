@@ -84,6 +84,38 @@ def test_summary_tables_each_engine_against_the_reference():
     assert "| sglang | 0.0% | 100.0% (100.0%) | 0.0% | 1 |" in text
 
 
+def test_summary_lists_the_packages_whose_versions_differ():
+    """Engines whose images hold different dependencies differ in more than
+    their code; the summary says in which packages."""
+    baseline = with_outputs("sglang", [A, B], 10.0)
+    other = with_outputs("sglang", [A, B], 12.0)
+    same = {"torch": "2.14.1", "triton": "3.6.0", "nvidia-cublas-cu12": None}
+    baseline["rounds"][0]["runtime"]["packages"] = {
+        **same,
+        "flashinfer-python": "0.7.4",
+    }
+    other["rounds"][0]["runtime"]["packages"] = {**same, "flashinfer-python": "0.7.3"}
+    assert summary.package_rows([baseline, other]) == [
+        ("flashinfer-python", ["0.7.4", "0.7.3"])
+    ]
+    text = text_of([baseline, other], ["main", "fork"], "main")
+    assert "different versions of flashinfer-python ([Versions](#versions))" in text
+    assert "| Package | main | fork |" in text
+    assert "| flashinfer-python | 0.7.4 | 0.7.3 |" in text
+    assert "| torch |" not in text  # the same in both
+
+    # Each launcher asks for its own list: only what both report is compared.
+    packages = other["rounds"][0]["runtime"]
+    packages["packages"] = {"flashinfer-python": "0.7.3", "quack-kernels": "0.6.5"}
+    assert summary.package_rows([baseline, other]) == [
+        ("flashinfer-python", ["0.7.4", "0.7.3"])
+    ]
+
+    packages["packages"] = baseline["rounds"][0]["runtime"]["packages"]
+    text = text_of([baseline, other], ["main", "fork"], "main")
+    assert "| Package |" not in text and "**Packages:**" not in text
+
+
 def test_the_change_against_the_reference_is_paired_by_request():
     # Latencies vary from request to request, so each engine's own interval has
     # width; the candidate takes exactly twice as long on every request, so the

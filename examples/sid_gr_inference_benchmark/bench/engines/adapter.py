@@ -98,14 +98,15 @@ class Adapter:
     def payload(self, row, workload):
         raise NotImplementedError
 
-    def beams(self, response, rid):
-        """[(token_ids, cumulative logprob)] in the server's order."""
+    def beams(self, response, rid, runtime):
+        """[(token_ids, cumulative logprob)] in the server's order; `runtime`
+        is the server's /pilot/runtime snapshot taken after the reply."""
         raise NotImplementedError
 
     def catalog_status(self, port, runtime):
         raise NotImplementedError
 
-    def check_counters(self, config, counters, requests, runtime):
+    def check_counters(self, config, counters, requests):
         """Raise if the measured requests did not take the requested code path;
         `requests` counts the measured beam requests (all but ordinary ones)."""
 

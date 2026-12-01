@@ -31,6 +31,7 @@ id: "sha256:<image ID>"       # the build the benchmark runs
 | --- | --- | --- |
 | `sglang_main_a92f5a1.yaml`, `sglang_main_3810e97.yaml` | `sglang`: [sgl-project/sglang](https://github.com/sgl-project/sglang) `main` at a92f5a1 and at 3810e97 | the source's `docker/Dockerfile`, target `framework_final`, with the source from the build context (`BRANCH_TYPE=local`) and without the optional `sgl-nvidia-mega` source |
 | `sglang_53919_32e38c2.yaml` | `sglang`: sgl-project/sglang#53919 at 32e38c2 | on the base image `sglang_main_a92f5a1.yaml` |
+| `sglang_gr_paged_attention_5693cb3.yaml` | `sglang`: the fork [Clebrate/sglang](https://github.com/Clebrate/sglang/tree/lyl/gr-paged-attention), branch `lyl/gr-paged-attention` at 5693cb3, on `main` of 2026-11-10 | the fork's `docker/Dockerfile`, as for `main` |
 | `sid_gr_main_4474c04.yaml` | `sid-gr`: [NVIDIA/recsys-examples@4474c04](https://github.com/NVIDIA/recsys-examples/tree/4474c04a906ad974412f2b54c306db5e31e1593a), `main` | [Dockerfile.sid-gr](Dockerfile.sid-gr): an SGLang release, the dependencies the commit declares, and the engine's two directories at `/source` |
 
 ```bash
@@ -53,9 +54,9 @@ commit's. SGLang's Dockerfile installs the package in place
   the docs and the tests, for example in `python/pyproject.toml`, the
   Dockerfile or compiled code: such a commit needs a build of its own.
 
-Images built apart can resolve different package versions. The benchmark
-therefore stops an experiment whose arms of one engine report different
-versions.
+Images built apart can hold different package versions, and a fork pins its
+own. `summary.md` lists the packages whose versions differ between the
+solutions it compares.
 
 ## SID-GR
 
@@ -82,12 +83,13 @@ nvcc for SID-GR's JIT kernels and no Nsight Systems.
 
 ## Versions
 
-Read from the servers that ran in the images built on 2026-11-30 (the three
-`sglang` images report the same):
+Read from the servers that ran in the images built on 2026-11-30 and, for the
+fork, on 2026-12-01 (the three images of `main` and #53919 report the same):
 
-| Engine | torch | FlashInfer | CUTLASS DSL | Quack | sglang-kernel | Nsight Systems |
+| Image | torch | FlashInfer | CUTLASS DSL | Quack | sglang-kernel | Nsight Systems |
 | --- | --- | --- | --- | --- | --- | --- |
-| `sglang` | 2.14.1+cu130 | 0.7.4 | 4.8.0 | 0.6.5 | 0.4.11 | 2026.4.1 |
+| `sglang`: `main`, #53919 | 2.14.1+cu130 | 0.7.4 | 4.8.0 | 0.6.5 | 0.4.11 | 2026.4.1 |
+| `sglang`: the GR paged attention fork | 2.14.1+cu130 | 0.7.3 | 4.8.0 | 0.6.5 | 0.4.10 | 2026.4.1 |
 | `sid-gr` | 2.11.0+cu130 | 0.6.11.post1 | 4.5.1 | 0.4.1 | 0.4.2.post2 | 2026.2.1 |
 
 Measurements before 2026-10-21 ran SID-GR in an image layered on an SGLang

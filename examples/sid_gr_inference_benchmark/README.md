@@ -7,7 +7,7 @@ requests, the same checks and the same report.
 | `engine` | Server | Beam-search API |
 | --- | --- | --- |
 | `sid-gr` | [SID-GR](../sid-gr-inference) | `n` beams |
-| `sglang` | Upstream [SGLang](https://github.com/sgl-project/sglang), `main` or a pull request's branch, at a commit with the trie output head and shared-context attention | `beam_width`; with a catalog, the trie output head |
+| `sglang` | [SGLang](https://github.com/sgl-project/sglang): `main`, a pull request's branch or a fork | `beam_width`; with a catalog, the trie output head, at a commit that has it |
 
 ## Quick start
 
@@ -51,7 +51,8 @@ With one solution, its files are in `OUTPUT`.
   time goes, the engine's steps, the GPU profiles, the setup and how to
   reproduce it.
 - `summary.md`: the change in mean latency against the baseline, latency by
-  prompt length, kernel time per request, output agreement and versions.
+  prompt length, kernel time per request, output agreement, versions and the
+  packages whose versions differ between the solutions.
 - `results.json.gz`: everything measured and observed; the reports are rendered
   from it alone. Text values of settings whose name ends in TOKEN, SECRET,
   PASSWORD or KEY are saved as `redacted`.
@@ -96,8 +97,8 @@ With one solution, its files are in `OUTPUT`.
      catalog item.
    - Server: weights in the scenario's dtype; with a catalog, SGLang's trie
      output head in every batch of beam requests.
-   - Arms of one engine: the same package versions.
-   - CUDA graph replays are reported, not checked.
+   - CUDA graph replays and differing package versions are reported, not
+     checked.
 8. **The machine.** The runner refuses to start while other processes use the
    GPU or other work takes more than two CPU cores. It stops when the GPU ran
    below its clocks for more than a second while a server ran, as an
@@ -116,7 +117,8 @@ hooks its launcher lists in `patches()` ([sglang.py](bench/engines/sglang.py),
 - A hook calls the original with the same arguments and returns its result. It
   only counts calls, notes times or pushes NVTX ranges, and never synchronizes
   the GPU.
-- A missing target stops the server. `server.log` lists every patch applied.
+- A missing target stops the server, except the NVTX section of code that only
+  some commits have. `server.log` lists every patch applied or skipped.
 
 | What | For | SGLang | SID-GR |
 | --- | --- | --- | --- |
@@ -317,5 +319,4 @@ first need a thin server around their beam-search API.
 python3 -m pytest tests
 ```
 
-The tests use temporary files and a fake HTTP server. They need no GPU, Docker
-or model.
+The tests need no GPU, Docker or model.

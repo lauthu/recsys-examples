@@ -1,5 +1,5 @@
-# Scenario: Qwen3-1.7B, one request at a time: 256 beams of a 1,000,000-item
-# catalog over 4,096-token prompts.
+# Scenario: Qwen3-1.7B, one request at a time: 256 beams over the whole
+# vocabulary (no catalog) on 4,096-token prompts.
 # Loaded into bench.config.Scenario.
 
 model:
@@ -26,13 +26,3 @@ runs:
   requests: 300         # measured requests in each round
   warmups: 10           # unmeasured requests before them
   profile_requests: 3   # requests the GPU profile captures
-
-# Every beam is a catalog item: tools/make_catalog.py --items 1000000
-# --codebook-size 256. The file is passed with --catalog.
-catalog:
-  sha256: "df69b2c0eb1e8f78ce3e662391b563d28e6e3303bab6d908322156802975d2f2"
-  # Where its semantic-ID tokens sit in the vocabulary: the token at depth d lies
-  # in [token_start + d * codebook_size, token_start + (d + 1) * codebook_size).
-  sid_codebooks:
-    token_start: 1000
-    codebook_size: 256
