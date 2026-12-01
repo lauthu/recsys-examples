@@ -1,0 +1,18 @@
+# Image: SID-GR at 4474c04, `main` of 2026-11-29, on an SGLang release
+# (images/Dockerfile.sid-gr).
+# Loaded into bench.config.Image; images/README.md explains the fields.
+
+engine: sid-gr
+
+# The commit the image holds. images/build.sh builds it from a clone:
+#   images/build.sh configs/images/sid_gr_main_4474c04.yaml /path/to/clone
+source:
+  url: https://github.com/NVIDIA/recsys-examples
+  branch: main
+  commit: "4474c04a906ad974412f2b54c306db5e31e1593a"
+
+# Its Docker name. A registry keeps the build under this name: pull it from there and the benchmark finds it by its ID.
+name: nvidia-recsys-examples:main-4474c04a906a
+
+# The build the benchmark runs: the local image must have this ID. - An image keeps its ID when it is pushed and pulled. - A rebuild gets a new ID; it runs only with --allow-dirty, which the   report states.
+id: "sha256:1674d76cb289367059162adc8e5b50919a7f864d7773941f1c61c6956c9e8f6c"

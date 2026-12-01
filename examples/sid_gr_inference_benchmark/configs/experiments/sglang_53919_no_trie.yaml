@@ -1,0 +1,28 @@
+# Experiment: sgl-project/sglang#53919 on requests of 16, 64 and 256 beams over
+# the whole vocabulary (a model without a trie output head).
+# Loaded into bench.config.Experiment; paths are relative to configs/.
+#
+#   python3 run_benchmark.py --experiment configs/experiments/sglang_53919_no_trie.yaml \
+#     --model /path/to/Qwen3-0.6B --output OUTPUT \
+#     --server-cpus 4-6,28-30 --client-cpus 7 --gpu 0
+
+scenario: scenarios/qwen3_0_6b_mixed_widths.yaml   # what every arm is measured on
+
+# The arm the summary compares the others with.
+baseline: eager
+# Also measure the baseline a second time in every round, as the arm
+# eager-refresh. Both run the same solution, so the difference between them is
+# the noise of this run: a change that is not larger means nothing.
+refresh_baseline: true
+
+# Each arm is one solution. The arms take turns: every round measures each arm
+# once on a new server, odd rounds in this order and even rounds in reverse.
+arms:
+  - name: eager
+    solution: solutions/sglang.yaml
+  - name: width_256
+    solution: solutions/sglang_decode_graphs_width_256_no_trie.yaml
+  - name: variable_width
+    solution: solutions/sglang_53919_decode_graphs_variable_width.yaml
+  - name: variable_width_stream_k
+    solution: solutions/sglang_53919_decode_graphs_variable_width_stream_k.yaml

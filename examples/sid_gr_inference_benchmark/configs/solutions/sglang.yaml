@@ -1,0 +1,30 @@
+# Solution: SGLang at `main` (a92f5a1), with shared-context attention; beam
+# batches decode eagerly, which is SGLang's default.
+# Loaded into bench.config.Solution.
+
+engine: sglang
+
+# The image that holds this SGLang, a file in configs/images/.
+image: images/sglang_main_a92f5a1.yaml
+
+# Server environment, passed verbatim. Values are strings: quote numbers.
+# OMP_NUM_THREADS and MKL_NUM_THREADS default to the scenario's server CPU count.
+env:
+  PYTHONUNBUFFERED: "1"
+  # Beams of a request read the request's prompt once per decode step.
+  SGLANG_ENABLE_BEAM_SHARED_CONTEXT_ATTENTION: "true"
+
+# SGLang ServerArgs, passed verbatim; whatever is not listed keeps SGLang's
+# default. The runner sets model_path, host, port, dtype, random_seed, the CUDA
+# graph sizes, the request slots and an admin key for the profiling controls.
+server_settings:
+  skip_tokenizer_init: true         # requests send token IDs
+  disable_radix_cache: true         # no prefix reuse between requests
+  prefill_attention_backend: fa4
+  decode_attention_backend: flashinfer  # required by shared-context attention
+  page_size: 1                      # required by SGLang beam search
+  cuda_graph_backend_prefill: breakable
+  chunked_prefill_size: -1          # one prefill chunk per request
+  mem_fraction_static: 0.7
+  skip_server_warmup: true          # the client sends its own warmups
+  log_level: warning

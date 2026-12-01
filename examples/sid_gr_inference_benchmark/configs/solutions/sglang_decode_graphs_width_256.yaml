@@ -1,0 +1,28 @@
+# Solution: SGLang at `main` (a92f5a1), with shared-context attention and beam
+# decode CUDA graphs for one beam width, 256.
+# sglang.yaml explains the fields the SGLang solutions share.
+
+engine: sglang
+
+image: images/sglang_main_a92f5a1.yaml
+
+env:
+  PYTHONUNBUFFERED: "1"
+  SGLANG_ENABLE_BEAM_SHARED_CONTEXT_ATTENTION: "true"
+  # Beam batches replay decode CUDA graphs.
+  SGLANG_ENABLE_BEAM_DECODE_GRAPH: "true"
+  # The graphs hold one beam width: a batch replays one only if every request
+  # in it asks for this many beams.
+  SGLANG_BEAM_DECODE_GRAPH_FIXED_WIDTH: "256"
+
+server_settings:   # the same as in sglang.yaml
+  skip_tokenizer_init: true
+  disable_radix_cache: true
+  prefill_attention_backend: fa4
+  decode_attention_backend: flashinfer
+  page_size: 1
+  cuda_graph_backend_prefill: breakable
+  chunked_prefill_size: -1
+  mem_fraction_static: 0.7
+  skip_server_warmup: true
+  log_level: warning

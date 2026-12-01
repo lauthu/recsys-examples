@@ -1,0 +1,26 @@
+# Experiment: SGLang's beam decode CUDA graphs on Qwen3-30B-A3B, one request at
+# a time: 256 beams over 4,096-token prompts.
+# Loaded into bench.config.Experiment; paths are relative to configs/.
+#
+#   python3 run_benchmark.py --experiment configs/experiments/sglang_decode_graphs_qwen3_30b_a3b.yaml \
+#     --model /path/to/Qwen3-30B-A3B --catalog /path/to/catalog-1m-c256.jsonl --output OUTPUT \
+#     --server-cpus 4-6,28-30 --client-cpus 7 --gpu 0
+
+scenario: scenarios/qwen3_30b_a3b_catalog_4096.yaml   # what every arm is measured on
+
+# The arm the summary compares the others with.
+baseline: eager
+# Also measure the baseline a second time in every round, as the arm
+# eager-refresh. Both run the same solution, so the difference between them is
+# the noise of this run: a change that is not larger means nothing.
+refresh_baseline: true
+
+# Each arm is one solution. The arms take turns: every round measures each arm
+# once on a new server, odd rounds in this order and even rounds in reverse.
+arms:
+  - name: eager
+    solution: solutions/sglang_3810e97_mem_085.yaml
+  - name: width_256
+    solution: solutions/sglang_3810e97_mem_085_decode_graphs_width_256.yaml
+  - name: width_256_split_kv
+    solution: solutions/sglang_3810e97_mem_085_decode_graphs_width_256_split_kv.yaml

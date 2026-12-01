@@ -1,0 +1,23 @@
+# Solution: SGLang at `main` (3810e97) for a large model, with shared-context
+# attention; beam batches decode eagerly, which is SGLang's default.
+# sglang.yaml explains the fields the SGLang solutions share.
+
+engine: sglang
+
+image: images/sglang_main_3810e97.yaml
+
+env:
+  PYTHONUNBUFFERED: "1"
+  SGLANG_ENABLE_BEAM_SHARED_CONTEXT_ATTENTION: "true"
+
+server_settings:   # as in sglang.yaml, except mem_fraction_static
+  skip_tokenizer_init: true
+  disable_radix_cache: true
+  prefill_attention_backend: fa4
+  decode_attention_backend: flashinfer
+  page_size: 1
+  cuda_graph_backend_prefill: breakable
+  chunked_prefill_size: -1
+  mem_fraction_static: 0.85         # the weights take most of the GPU
+  skip_server_warmup: true
+  log_level: warning
