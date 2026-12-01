@@ -283,6 +283,7 @@ bench/
     chart.py sunburst.py          the charts
     template.py templates/        the reports' words and tables, the charts' styles
 tools/                            make_catalog.py, render_reports.py
+ab/                               reference: the A/B runs of SGLang commits behind sgl-project/sglang#53919
 tests/                            CPU-only tests
 ```
 

@@ -1,0 +1,29 @@
+# Beam decode graphs for one beam width (256) with the split-KV kernel. Static memory 0.85 of the GPU, for a model whose weights alone exceed 0.7 of it.
+engine: vedantjh2-sglang
+source:
+  url: https://github.com/sgl-project/sglang
+  commit: 0000000000000000000000000000000000000000
+env:
+  BENCH_SLOT_HEADROOM: '2'
+  PYTHONUNBUFFERED: '1'
+  SGLANG_ENABLE_BEAM_SHARED_CONTEXT_ATTENTION: 'true'
+  SGLANG_ENABLE_BEAM_DECODE_GRAPH: 'true'
+  SGLANG_BEAM_DECODE_GRAPH_FIXED_WIDTH: '256'
+  SGLANG_USE_BEAM_SHARED_CONTEXT_SPLIT_KV: 'true'
+server_settings:
+  # Local benchmark credential for native profiling controls; not a production key.
+  admin_api_key: pr49429-local-benchmark-only
+  kv_cache_dtype: auto
+  tp_size: 1
+  skip_tokenizer_init: true
+  disable_radix_cache: true
+  prefill_attention_backend: fa4
+  decode_attention_backend: flashinfer
+  disable_overlap_schedule: false
+  page_size: 1
+  disable_cuda_graph: false
+  cuda_graph_backend_prefill: breakable
+  chunked_prefill_size: -1
+  mem_fraction_static: 0.85
+  skip_server_warmup: true
+  log_level: warning

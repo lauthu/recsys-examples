@@ -1,0 +1,28 @@
+# Qwen3-1.7B, one request at a time: 4,096-token prompts, 256 beams, 3 output tokens
+# (the first from prefill, then two decode steps), every beam constrained to the catalog.
+model:
+  id: Qwen/Qwen3-1.7B
+  # https://huggingface.co/Qwen/Qwen3-1.7B/tree/70d244cc86ccca08cf5af4e1e306ecf908b1ad5e
+  revision: "70d244cc86ccca08cf5af4e1e306ecf908b1ad5e"
+  sha256:
+    config.json: "1ddb5b89ebc90dcb417a45c213d818577e65976454d29385c8f6140771d95197"
+    model-00001-of-00002.safetensors: "169ad53ec313c3a34b06c0809216e4fc072cce444a5d4ff2b59690d064130ed5"
+    model-00002-of-00002.safetensors: "912becff8d60672aa8628ef08c05898d9adf17c2ad4ae3caf99b065622fdeff9"
+    model.safetensors.index.json: "0d660e94b165eb912669a5249dff44b83188c4777a07ddb9611fb78d91b0578d"
+  dtype: bfloat16
+  sid_codebooks:          # the 1M-item catalog's layout (make_catalog.py --codebook-size 256)
+    token_start: 1000
+    codebook_size: 256
+workload:
+  context_length: 4096
+  beam_width: 256
+  output_tokens: 3
+  concurrency: [1]
+  seed: 42
+runs:
+  rounds: 1
+  requests: 36
+  warmups: 10
+  profile_requests: 3
+catalog:              # make_catalog.py --items 1000000 --codebook-size 256
+  sha256: "df69b2c0eb1e8f78ce3e662391b563d28e6e3303bab6d908322156802975d2f2"
