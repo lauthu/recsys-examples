@@ -1,0 +1,7 @@
+engine: vllm-gr
+source:
+  url: https://github.com/vllm-project/vllm-gr
+  branch: main
+  commit: af5e913dee82d0d624d7826f2c298d68a6f6f0e1
+name: vllm-project-vllm-gr:main-af5e913dee82
+id: "sha256:d9649288174b98ca47a202e7542f3097a1e3891ac1bb2f4768638dc2596f3380"

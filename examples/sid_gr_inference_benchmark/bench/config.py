@@ -278,7 +278,7 @@ class Solution:
     engine: str  # a name in bench.engines.ENGINES
     image: str  # such as images/sglang_main_a92f5a1.yaml
     env: dict[str, str]  # server environment, passed verbatim
-    # SGLang's ServerArgs, passed verbatim; SGLang validates names and values.
+    # Native server settings. The engine adapter defines the accepted keys.
     server_settings: dict[str, Any] | None = None
 
     def __post_init__(self):

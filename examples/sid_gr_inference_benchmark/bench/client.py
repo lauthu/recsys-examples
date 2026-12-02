@@ -34,7 +34,6 @@ from pathlib import Path
 from bench import catalog, engines
 from bench.common import PHASES, PROFILES, Step, call, read_json, write_json
 from bench.config import RunConfig, block_layout, load_concurrency
-from bench.engines.adapter import AMBIENT
 
 FIRST_ROUND = "round_1"  # the run whose beams the summary compares
 
@@ -60,7 +59,9 @@ def launch(adapter, config, port, profile, name="profile"):
     engine settings (AMBIENT) are dropped: the server sees only the RunConfig's.
     profile is what the server marks ("requests" or "steps"), or empty."""
     argv, env = adapter.server(config, port, profile)
-    inherited = {k: v for k, v in os.environ.items() if not k.startswith(AMBIENT)}
+    inherited = {
+        k: v for k, v in os.environ.items() if not k.startswith(adapter.ambient)
+    }
     cpus = ",".join(map(str, config.resources.server_cpus))
     argv = ["taskset", "--cpu-list", cpus, *argv]
     return (nsys(name) + argv if profile else argv), {**inherited, **env}
@@ -82,11 +83,11 @@ def wait_ready(process, port, path, timeout=1800):
     raise TimeoutError(f"server not ready after {timeout} s; see server.log")
 
 
-def send(port, body, timeout=120):
-    """POST /generate; (response, sent, replied) in perf_counter_ns, the clock the
+def send(port, path, body, timeout=120):
+    """POST the inference request; (response, sent, replied) in perf_counter_ns, the clock the
     server records with: from JSON encoding through the parsed response."""
     start = time.perf_counter_ns()
-    response = call(port, "POST", "/generate", body, timeout)
+    response = call(port, "POST", path, body, timeout)
     return response, start, time.perf_counter_ns()
 
 
@@ -95,7 +96,12 @@ def send_all(port, adapter, rows, workload, concurrency):
     a reply."""
     with ThreadPoolExecutor(concurrency) as clients:
         return list(
-            clients.map(lambda row: send(port, adapter.payload(row, workload)), rows)
+            clients.map(
+                lambda row: send(
+                    port, adapter.endpoint, adapter.payload(row, workload)
+                ),
+                rows,
+            )
         )
 
 

@@ -1,0 +1,7 @@
+engine: vllm-gr
+image: images/vllm_gr_main_af5e913.yaml
+env: {}
+# Native gr settings. Each HTTP request forms a one-prompt Beam batch.
+server_settings:
+  beam_graph_enabled: true       # replay fixed-width decode
+  prefill_graph_enabled: true    # capture the workload's maximum prompt length

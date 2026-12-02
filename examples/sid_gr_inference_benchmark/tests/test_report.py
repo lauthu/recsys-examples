@@ -729,3 +729,13 @@ def test_the_render_tool_renders_every_engine_and_the_summary(tmp_path):
         tool + [str(tmp_path / "sglang/none")], capture_output=True, text=True
     )
     assert missing.returncode != 0 and "no results.json.gz" in missing.stderr
+
+
+def test_vllm_gr_report_shows_measured_graphs_and_skipped_load_profile():
+    found = at(saved("vllm-gr"), 1, 2)
+    for result in found["rounds"]:
+        result["runtime"]["overlap"] = True
+        result["counters"]["decode.graph_replays"] = 3
+    report_text = text_of(found)
+    assert "6 full decode graph dispatches" in report_text
+    assert "### Under load\n\nNot captured: the overlap scheduler" in report_text

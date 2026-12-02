@@ -33,8 +33,10 @@ id: "sha256:<image ID>"       # the build the benchmark runs
 | `sglang_53919_32e38c2.yaml` | `sglang`: sgl-project/sglang#53919 at 32e38c2 | on the base image `sglang_main_a92f5a1.yaml` |
 | `sglang_gr_paged_attention_5693cb3.yaml` | `sglang`: the fork [Clebrate/sglang](https://github.com/Clebrate/sglang/tree/lyl/gr-paged-attention), branch `lyl/gr-paged-attention` at 5693cb3, on `main` of 2026-11-10 | the fork's `docker/Dockerfile`, as for `main` |
 | `sid_gr_main_4474c04.yaml` | `sid-gr`: [NVIDIA/recsys-examples@4474c04](https://github.com/NVIDIA/recsys-examples/tree/4474c04a906ad974412f2b54c306db5e31e1593a), `main` | [Dockerfile.sid-gr](Dockerfile.sid-gr): an SGLang release, the dependencies the commit declares, and the engine's two directories at `/source` |
+| `vllm_gr_main_af5e913.yaml` | `vllm-gr` at [af5e913](https://github.com/vllm-project/vllm-gr/tree/af5e913dee82d0d624d7826f2c298d68a6f6f0e1) | [Dockerfile.vllm-gr](Dockerfile.vllm-gr) |
 
 ```bash
+images/build.sh configs/images/vllm_gr_main_af5e913.yaml /path/to/vllm-gr
 images/build.sh configs/images/sglang_main_a92f5a1.yaml /path/to/sglang     # any clone with the commit
 images/build.sh configs/images/sglang_53919_32e38c2.yaml /path/to/sglang    # seconds: on the base image
 images/build.sh configs/images/sid_gr_main_4474c04.yaml ../..
@@ -57,6 +59,13 @@ commit's. SGLang's Dockerfile installs the package in place
 Images built apart can hold different package versions, and a fork pins its
 own. `summary.md` lists the packages whose versions differ between the
 solutions it compares.
+
+## vLLM-GR
+
+The recipe uses the digest of `vllm/vllm-openai:v0.30.0`, installs the
+pinned checkout with its CUDA requirements and applies its v0.30.0 CLI
+dispatch patch to the installed vLLM package. This enables `vllm serve
+/model --gr`. The CUDA repository supplies Nsight Systems.
 
 ## SID-GR
 

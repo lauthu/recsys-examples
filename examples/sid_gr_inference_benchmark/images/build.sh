@@ -12,6 +12,8 @@
 #                             framework_final. With `base` in the image file:
 #                             the base image with SGLang's Python package
 #                             replaced by this commit's
+#   vllm-gr                 Dockerfile.vllm-gr: vLLM 0.30.0, the pinned GR
+#                             package, its CLI dispatch patch and Nsight Systems
 #   sid-gr                  Dockerfile.sid-gr: an SGLang release, the
 #                             dependencies the commit declares, and the source
 set -euo pipefail
@@ -79,6 +81,10 @@ case "$engine" in
       build -f "$context/docker/Dockerfile" --target framework_final \
         --build-arg BRANCH_TYPE=local --build-arg ENABLE_SGL_NVIDIA_MEGA=0
     fi
+    ;;
+  vllm-gr)
+    git -C "$checkout" archive "$commit" | tar -x -C "$context"
+    build -f "$here/Dockerfile.vllm-gr"
     ;;
   sid-gr)
     # The dependencies the commit declares, then the engine's two directories.

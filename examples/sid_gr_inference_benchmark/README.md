@@ -8,6 +8,7 @@ requests, the same checks and the same report.
 | --- | --- | --- |
 | `sid-gr` | [SID-GR](../sid-gr-inference) | `n` beams |
 | `sglang` | [SGLang](https://github.com/sgl-project/sglang): `main`, a pull request's branch or a fork | `beam_width`; with a catalog, the trie output head, at a commit that has it |
+| `vllm-gr` | [vLLM-GR](https://github.com/vllm-project/vllm-gr) | native `/v1/completions`, full-vocabulary Beam search |
 
 ## Quick start
 
@@ -90,7 +91,7 @@ With one solution, its files are in `OUTPUT`.
      section.
    - Under load, with several concurrency values (`runs.profile_concurrency`,
      default the largest): GPU time per engine step and per request. Not with
-     SGLang's overlap scheduler, whose steps a trace cannot tell apart.
+     overlapping schedulers (SGLang with overlap enabled and vLLM-GR).
 7. **Checks.** Any failure fails the run.
    - Replies: the requested number of distinct beams of `output_tokens` valid
      tokens, scores finite and descending; with a catalog, every beam is a
@@ -112,7 +113,8 @@ With one solution, its files are in `OUTPUT`.
 
 The benchmark runs each engine's own HTTP server from its image, with only the
 hooks its launcher lists in `patches()` ([sglang.py](bench/engines/sglang.py),
-[sid_gr_server.py](bench/engines/sid_gr_server.py)).
+[sid_gr_server.py](bench/engines/sid_gr_server.py),
+[vllm_gr_server.py](bench/engines/vllm_gr_server.py)).
 
 - A hook calls the original with the same arguments and returns its result. It
   only counts calls, notes times or pushes NVTX ranges, and never synchronizes
@@ -128,6 +130,19 @@ hooks its launcher lists in `patches()` ([sglang.py](bench/engines/sglang.py),
 | Step times | batch sizes, engine busy | `get_next_batch_to_run`, `run_batch`, `process_batch_result`, `ScheduleBatch.copy` | `_run_prefill`, `_run_decode_batch` |
 | Counters | CUDA graph use, code paths taken | `ModelRunner.forward`, `BeamGroup.finalize` | read from the engine's own status |
 | NVTX ranges, GPU profiles only | phases, sections, steps | input preparation, forward, beam selection, beam KV, results | prefill, decode steps, SID-GR's profile sections |
+
+vLLM-GR serves the pilot routes alongside its native completions router. Its
+HTTP handler records request times. The output processor copies each beam's
+cumulative log probability into the next runtime snapshot, keyed by request ID.
+The client joins these scores with the native response's `choices[].token_ids`
+in choice order. This preserves the server's scoring and HTTP serialization.
+
+The single-GPU executor hosts the worker and scheduler in one process. The
+worker installs hooks on `schedule` and `update_from_output` to time each
+dispatch, counts decode graph replays, and marks the CUDA stage runner's
+`execute` and `sample` during profiling. The profiler controls run in that
+worker. Async scheduling can have two outstanding stages, so the benchmark
+skips the under-load trace and still measures latency at every concurrency.
 
 ## Configuration
 
@@ -184,10 +199,10 @@ catalog:                      # optional: see Catalog filtering
 ### Solution
 
 ```yaml
-engine: sglang                           # sid-gr or sglang
+engine: sglang                           # sid-gr, sglang or vllm-gr
 image: images/sglang_main_a92f5a1.yaml   # the image that holds the engine
 env:                                     # the server's environment, as strings
-server_settings:                         # sglang only
+server_settings:                         # engine-specific
 ```
 
 - `env`: `OMP_NUM_THREADS` and `MKL_NUM_THREADS` default to the number of
@@ -197,6 +212,13 @@ server_settings:                         # sglang only
   dtype, seed, CUDA graph sizes, an admin key (SGLang requires one for its
   profiling controls) and the request slots: twice the exact fit, since
   SGLang's prefill admission holds a batch to about half of an exact-fit pool.
+- `vllm_gr.yaml` sets the native GR decode and prefill graph switches.
+  The adapter sends a flat token-ID prompt with `use_beam_search`,
+  `return_token_ids`, fixed `n` (1–1024) and no boundary tokens. FP16 and BF16
+  are supported. Each POST is one logical Beam batch of size one. Concurrent
+  requests queue independently. Startup sizes the context, candidate width and
+  generation budget from the workload, and disables prefix caching and chunked
+  prefill. Per-request `beam_widths` cannot share this fixed physical width.
 - A value a run depends on, such as `page_size: 1`, stays in the solution with
   a comment saying why.
 - To compare variants of a setting, copy the file and list the copies as the
@@ -256,6 +278,9 @@ the file with `--catalog items.jsonl`:
 - SID-GR reads the JSONL. SGLang gets a trie output head file; the head takes
   exactly three codebooks (`catalog.sid_codebooks`), so `output_tokens` must
   be 3.
+- vLLM-GR's table compiler binds a three-level SID catalog to the model's
+  tokenizer and SID markers. The adapter rejects catalog scenarios during
+  validation.
 - Scores differ even when the beams match: SID-GR normalizes over the allowed
   tokens, SGLang over the vocabulary.
 - [tools/make_catalog.py](tools/make_catalog.py) writes a seeded synthetic
@@ -310,7 +335,7 @@ tests/             CPU-only tests
 3. **An image recipe** in images/ with its case in `build.sh`, an image file
    and a solution that names it.
 
-Engines without an HTTP server, such as vLLM-GR, TensorRT-LLM and FlashRec,
+Engines without an HTTP server, such as TensorRT-LLM and FlashRec,
 first need a thin server around their beam-search API.
 
 ## Tests
