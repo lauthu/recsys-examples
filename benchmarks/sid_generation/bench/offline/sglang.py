@@ -21,9 +21,8 @@ def state(original):
         response = original(scheduler, *args, **kwargs)
         facts = http.runtime(scheduler)
         runner = scheduler.tp_worker.model_runner
-        backend = runner.attn_backend
         implementations = {
-            phase: getattr(backend, phase + "_backend", backend)
+            phase: http.phase_attention_backend(runner, phase)
             for phase in ("prefill", "decode")
         }
         kernel = getattr(implementations["decode"], "shared_context_kernel", None)
