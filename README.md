@@ -115,7 +115,7 @@ The examples we supported:
 - [SID-GR inference example](./examples/sid-gr-inference/README.md)
 
 # Benchmarks
-- [Beam-search serving](./benchmarks/beam_search_serving/README.md) compares SID-GR and SGLang on the same HTTP workload and profiles each engine under load.
+- [SID generation](./benchmarks/sid_generation/README.md) compares beam-search serving in SID-GR and SGLang on the same HTTP workload and profiles each engine under load.
 - [HSTU inference](./examples/hstu/inference/benchmark/README.md)
 - [HSTU training](./examples/hstu/training/benchmark/README.md)
 - [Dynamic embedding](./corelib/dynamicemb/benchmark/README.md)

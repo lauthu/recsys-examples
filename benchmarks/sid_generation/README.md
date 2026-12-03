@@ -1,4 +1,4 @@
-# SID-GR inference benchmark
+# SID generation benchmark
 
 Measures the beam-search latency and throughput of HTTP inference servers and
 shows where each engine's time goes. Every engine gets the same seeded
@@ -21,7 +21,7 @@ runtime, the checkpoint the scenario pins, and the image of each solution
 ([images/](images/README.md)).
 
 ```bash
-cd benchmarks/beam_search_serving
+cd benchmarks/sid_generation
 # Build from a local clone containing the pinned commit.
 images/build.sh configs/images/sglang_main_a92f5a1.yaml /path/to/sglang
 
