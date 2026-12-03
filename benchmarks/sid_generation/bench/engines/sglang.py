@@ -51,11 +51,11 @@ import threading
 import time
 from pathlib import Path
 
-from bench.common import call, fail
+from bench.common import TRIE_HEAD_FILE, call, fail
+from bench.config import RunConfig
 from bench.engines.adapter import Adapter, sum_counters
 from bench.engines.patching import Patch, apply, configuration
 
-TRIE_HEAD_FILE = "trie_output_head.safetensors"
 # SGLang refuses its profiling and GC controls without an admin key, so the
 # adapter starts the server with this one and sends it. The server listens only
 # inside its container, which has no network.
@@ -749,7 +749,7 @@ def keep_step(original):
         if id(self) in _open_steps:  # the copy's results end the step, not the batch's
             _open_steps[id(result)] = _open_steps.pop(id(self))
         if id(self) in _batch_phase:
-            _batch_phase[id(result)] = _batch_phase[id(self)]
+            _batch_phase[id(result)] = _batch_phase.pop(id(self))
         return result
 
     return wrapped
@@ -767,6 +767,8 @@ def capture_started(original):
     def wrapped(self, *args, **kwargs):
         global _capturing
         result = original(self, *args, **kwargs)
+        _batch_phase.clear()
+        _decode_steps.clear()
         _capturing = bool(self.profile_in_progress)
         return result
 
@@ -780,6 +782,8 @@ def capture_stopped(original):
             return original(self, *args, **kwargs)
         finally:
             _capturing = False
+            _batch_phase.clear()
+            _decode_steps.clear()
 
     return wrapped
 
@@ -856,12 +860,14 @@ def batch_scope(mode, label):
 
     def make(original):
         def wrapped(self, *args, **kwargs):
+            if not _capturing:
+                return original(self, *args, **kwargs)
             # ScheduleBatch methods run on the batch; Scheduler methods take it.
             on_batch = mode in ("prefill", "decode")
             batch = self if on_batch else args[0] if args else kwargs["batch"]
             if mode == "result":
                 fallback = (batch_phase(batch)[0], "result")
-                rid, phase = _batch_phase.get(id(batch), fallback)
+                rid, phase = _batch_phase.pop(id(batch), fallback)
             else:
                 preparation = None if mode == "run" else mode
                 rid, phase = batch_phase(batch, mode == "run", preparation)
@@ -943,10 +949,15 @@ def capture_route(active):
     def make(original):
         async def wrapped(*args, **kwargs):
             global _capturing
+            if active:
+                response = await original(*args, **kwargs)
+                if 200 <= getattr(response, "status_code", 200) < 300:
+                    _capturing = True
+                return response
             try:
                 return await original(*args, **kwargs)
             finally:
-                _capturing = active
+                _capturing = False
 
         return wrapped
 
@@ -1041,7 +1052,6 @@ def main():
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--port", type=int, required=True)
     args = parser.parse_args()
-    from bench.config import RunConfig  # here: bench.config imports this module
     from sglang.srt.entrypoints import http_server
     from sglang.srt.server_args import ServerArgs
     from sglang.srt.utils import kill_process_tree

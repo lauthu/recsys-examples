@@ -58,19 +58,24 @@ case "$engine" in
       base_file="$(dirname "$image_file")/../$base"   # `base` is relative to configs/
       base_commit="$(field "$base_file" source.commit)"
       base_id="$(field "$base_file" id)"
-      base_name="$(field "$base_file" name)"
-      # FROM takes a name, not an ID: give the pinned base build its name here.
-      docker tag "$base_id" "$base_name" 2>/dev/null ||
-        fail "the base image $base_id ($base) is not local: pull or build it first"
+      git -C "$checkout" cat-file -e "$base_commit^{commit}" 2>/dev/null ||
+        fail "$checkout does not have base commit $base_commit; fetch $(field "$base_file" source.url)"
       other="$(git -C "$checkout" diff --name-only "$base_commit" "$commit" -- . \
         ":(exclude)$package" ':(exclude)docs' ':(exclude)test')"
       [[ -z "$other" ]] || fail "$commit differs from the base's $base_commit" \
         "outside $package, docs and test, so it needs a build of its own" \
         "(no base): $other"
       git -C "$checkout" archive "$commit" "$package" | tar -x -C "$context"
+      # FROM needs a tag. Reuse an alias for this exact base ID across builds.
+      base_tag="sid-gr-bench-base:${base_id#sha256:}"
+      tagged_id="$(docker image inspect --format '{{.Id}}' "$base_tag" 2>/dev/null || true)"
+      [[ -z "$tagged_id" || "$tagged_id" == "$base_id" ]] ||
+        fail "$base_tag already points to $tagged_id (expected $base_id)"
+      docker tag "$base_id" "$base_tag" ||
+        fail "the base image $base_id ($base) is not local: pull it or pin a local build"
       installed=/sgl-workspace/sglang/$package   # where SGLang's Dockerfile puts it
       printf 'FROM %s\nRUN rm -rf %s\nCOPY %s %s\n' \
-        "$base_name" "$installed" "$package" "$installed" >"$context/Dockerfile"
+        "$base_tag" "$installed" "$package" "$installed" >"$context/Dockerfile"
       echo "building SGLang at $url@$commit ($branch) on the image of $base"
       build
     else

@@ -246,8 +246,13 @@ def test_an_experiment_takes_its_arms_in_turns_and_solutions_one_after_another()
     ]
 
 
-def test_an_experiment_dry_run_lists_every_server_in_its_order(files, capsys):
-    assert runner.main(command(files)) == 0
+@pytest.mark.parametrize("cache_name", [None, "custom-cache"])
+def test_an_experiment_dry_run_lists_every_server_in_its_order(
+    files, capsys, cache_name
+):
+    cache = files.tmp / (cache_name or ".cache")
+    flags = ["--cache-dir", str(cache)] if cache_name else []
+    assert runner.main(command(files, *flags)) == 0
     out = capsys.readouterr().out
     turns = [line[3:] for line in out.splitlines() if line.startswith("== ")]
     # Five rounds of eager, graphs and the baseline again, in alternating order.
@@ -263,6 +268,11 @@ def test_an_experiment_dry_run_lists_every_server_in_its_order(files, capsys):
     # Each arm runs in the image its solution names: the baseline's two arms in
     # main's, the other in the pull request's.
     assert out.count(MAIN_ID) == 2 * (5 + 1) and out.count(PULL_ID) == 5 + 1
+    for line in out.splitlines():
+        if line.startswith("docker run"):
+            image = MAIN_ID if MAIN_ID in line else PULL_ID
+            assert f"src={cache}/{image[7:19]},dst=/cache" in line
+    assert not cache.exists()
     assert not (files.tmp / "out").exists()
 
 
@@ -329,12 +339,23 @@ def test_a_change_is_beyond_the_noise_floor_when_larger_than_the_refreshs_interv
         {"name": "eager", "change": None},
         {"name": "graphs", "change": (-0.40, -0.41, -0.39)},
         {"name": "tuned", "change": (0.004, -0.002, 0.010)},
+        {"name": "noisy", "change": (0.02, -0.025, 0.049)},
+        {"name": "touching", "change": (-0.02, -0.03, -0.012)},
+        {"name": "slower", "change": (0.03, 0.02, 0.04)},
         {"name": "eager-refresh", "change": (0.003, -0.006, 0.012)},
     ]
     summary.mark_noise_floor(rows, "eager-refresh")
-    assert [row["beyond_noise"] for row in rows] == [None, True, False, None]
+    assert [row["beyond_noise"] for row in rows] == [
+        None,
+        True,
+        False,
+        False,
+        False,
+        True,
+        None,
+    ]
     summary.mark_noise_floor(rows, None)  # no such arm: nothing to compare with
-    assert [row["beyond_noise"] for row in rows] == [None] * 4
+    assert [row["beyond_noise"] for row in rows] == [None] * len(rows)
 
 
 def test_two_arms_cannot_run_the_same_solution(files):
