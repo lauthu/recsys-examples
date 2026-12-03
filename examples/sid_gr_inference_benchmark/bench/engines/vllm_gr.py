@@ -25,6 +25,10 @@ class VllmGrAdapter(Adapter):
     def validate(self, solution, scenario):
         if scenario.catalog is not None:
             fail("vllm-gr requires a tokenizer-bound constraint table for a catalog")
+        if scenario.workload.min_context_length is not None:
+            fail(
+                "vllm-gr uses one prefill bucket and requires fixed lengths (min_context_length)"
+            )
         if scenario.workload.beam_widths is not None:
             fail("vllm-gr requires its startup width for every request (beam_widths)")
         if scenario.workload.beam_width > 1024:
@@ -113,6 +117,10 @@ class VllmGrAdapter(Adapter):
             (c["token_ids"], s)
             for c, s in zip(response["choices"], scores, strict=True)
         ]
+
+    def freeze_gc(self, config, port):
+        reply = call(port, "POST", "/pilot/freeze_gc")
+        return reply["frozen"]
 
     def profile(self, config, port, start):
         call(port, "POST", f"/pilot/profile/{'start' if start else 'stop'}")

@@ -108,3 +108,9 @@ with torch 2.9.1, FlashInfer 0.6.8.post1, CUTLASS DSL 4.5.1 and Quack 0.4.1.
 The runner never pulls or builds images. It records each image's name, ID,
 local tags, repository digests and labels in the report, with the package
 versions it reads from the running server.
+
+An image YAML may record a pushed manifest in `registry_ref`. For private mirrors,
+set `BENCH_REGISTRY` to the registry host and namespace and substitute that prefix
+in the reference. Pull the resulting reference, then use `docker tag` to give it
+the YAML's local `name`. The runner verifies the local image configuration digest
+(`id`) and source labels. The registry manifest has its own digest.

@@ -5,3 +5,4 @@ source:
   commit: af5e913dee82d0d624d7826f2c298d68a6f6f0e1
 name: vllm-project-vllm-gr:main-af5e913dee82
 id: "sha256:e8346ffd329988b85988e192066fb02baca4027ad2c13590fbb4f98df9d32072"
+registry_ref: ${BENCH_REGISTRY}/vllm-project-vllm-gr@sha256:cf5e777734880612aa4e9619d32db722fb85e586cff9c6bc4013f88f876a78b3

@@ -33,6 +33,10 @@ def test_launch_and_validation(monkeypatch):
     for change, reason in [
         ({"model": replace(cfg.scenario.model, dtype="float32")}, "dtype"),
         ({"catalog": CatalogPin("e" * 64)}, "constraint table"),
+        (
+            {"workload": replace(cfg.workload, min_context_length=1)},
+            "min_context_length",
+        ),
         ({"workload": replace(cfg.workload, beam_widths=[1, 4])}, "beam_widths"),
         ({"workload": replace(cfg.workload, beam_width=1025)}, "1024"),
     ]:

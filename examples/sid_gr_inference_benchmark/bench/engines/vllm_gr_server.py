@@ -6,6 +6,7 @@ installs their hooks after GR installs its own, before the first warmup.
 """
 
 import contextlib
+import gc
 import importlib.metadata
 import itertools
 import os
@@ -219,14 +220,23 @@ class PilotWorker:
             "patches": [p.target for p in _installed],
         }
 
+    def pilot_freeze_gc(self):
+        gc.collect()
+        gc.freeze()
+        return gc.get_freeze_count() > 0
+
     def pilot_profile(self, start):
         global _capturing
         import torch
 
-        if start:
-            torch.cuda.cudart().cudaProfilerStart()
-        else:
-            torch.cuda.cudart().cudaProfilerStop()
+        with torch.cuda.device(self.device):
+            torch.cuda.synchronize(self.device)
+            cudart = torch.cuda.cudart()
+            code = cudart.cudaProfilerStart() if start else cudart.cudaProfilerStop()
+        if int(code) != 0:
+            raise RuntimeError(
+                f"cudaProfiler{'Start' if start else 'Stop'} returned {code}"
+            )
         _capturing = start
 
 
@@ -265,6 +275,17 @@ def main():
                 p: importlib.metadata.version(p) for p in ("vllm-gr", "vllm", "torch")
             },
         }
+
+    @router.post("/pilot/freeze_gc")
+    async def freeze_gc(request: Request):
+        (worker_frozen,) = await request.app.state.engine_client.collective_rpc(
+            "pilot_freeze_gc"
+        )
+        gc.collect()
+        gc.freeze()
+        if not (worker_frozen and gc.get_freeze_count()):
+            raise RuntimeError("could not freeze both serving processes")
+        return {"frozen": True}
 
     @router.get("/pilot/config")
     async def config(request: Request):

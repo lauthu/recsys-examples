@@ -89,7 +89,9 @@ class Model:
 
 @dataclass(frozen=True)
 class Workload:
-    context_length: int  # prompt tokens per request; the longest with min_context_length
+    context_length: (
+        int  # prompt tokens per request; the longest with min_context_length
+    )
     beam_width: int
     output_tokens: int  # generated tokens per beam: one from prefill, the rest decode
     # Requests in flight, as a closed loop of this many clients; a list measures
@@ -257,7 +259,17 @@ class Image:
     id: str  # "sha256:" and 64 hex digits, as `docker image inspect` prints it
     base: str | None = None  # such as images/sglang_main_a92f5a1.yaml
 
+    registry_ref: str | None = None  # digest of the pushed registry manifest
+
     def __post_init__(self):
+        if self.registry_ref is not None:
+            check(
+                re.fullmatch(
+                    r"(?:[a-z0-9][a-z0-9.:-]*|\$\{BENCH_REGISTRY\})(?:/[a-z0-9][a-z0-9._-]*)+@sha256:[0-9a-f]{64}",
+                    self.registry_ref,
+                ),
+                "registry_ref must be a registry repository pinned by manifest digest",
+            )
         engines.get(self.engine)  # fails for an unknown engine
         check(
             re.fullmatch(r"[a-z0-9][a-z0-9._/:-]*:[\w][\w.-]*", self.name),
