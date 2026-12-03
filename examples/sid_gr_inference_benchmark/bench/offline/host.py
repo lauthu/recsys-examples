@@ -316,6 +316,13 @@ def main():
                 source_files=code,
                 model=model,
                 scenario=dataclasses.asdict(scenario),
+                config_sha256=dict(
+                    scenario=provenance.sha256_file(args.scenario),
+                    solution=provenance.sha256_file(arms[name]),
+                    image=provenance.sha256_file(
+                        arms[name].parent.parent / solution["image"]
+                    ),
+                ),
                 solution=solution,
                 image_pin=dataclasses.asdict(pin),
                 image_id=image["id"],

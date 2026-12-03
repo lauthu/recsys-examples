@@ -107,18 +107,29 @@ class Driver:
         if b * length >= 16384:
             settings["max_prefill_tokens"] = b * (length + steps + 1)
         self.settings = settings
+        self.request_ids = iter(
+            [
+                [f"batch-{sample}-row-{i}" for i in range(b)]
+                for sample in range(cell["runs"]["warmups"] + cell["runs"]["samples"])
+            ]
+        )
         self.prompts = prompts
         self.params = dict(beam_width=w, n=w, max_new_tokens=steps, ignore_eos=True)
         self.engine = ObservedEngine(model_path="/model", **settings)
 
     def generate(self):
-        return self.engine.generate(input_ids=self.prompts, sampling_params=self.params)
+        self.current_ids = next(self.request_ids)
+        return self.engine.generate(
+            input_ids=self.prompts,
+            sampling_params=self.params,
+            rid=self.current_ids.copy(),
+        )
 
     def beams(self, outputs, runtime):
         adapter = http.SGLangAdapter()
         return [
-            adapter.beams(output, output["meta_info"]["id"], runtime)
-            for output in outputs
+            adapter.beams(output, rid, runtime)
+            for output, rid in zip(outputs, self.current_ids, strict=True)
         ]
 
     def freeze(self):

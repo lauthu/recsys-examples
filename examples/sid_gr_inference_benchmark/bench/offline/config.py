@@ -117,12 +117,22 @@ def validate_solution(solution, scenario):
     if solution.engine == "vllm-gr":
         check(
             set(settings)
-            <= {"model_runner", "beam_graph_enabled", "prefill_graph_enabled"},
+            <= {
+                "model_runner",
+                "beam_graph_enabled",
+                "prefill_graph_enabled",
+                "gpu_memory_utilization",
+            },
             "unsupported offline vllm-gr setting",
         )
         check(
             settings.get("model_runner", "v2") == "v2",
             "vllm-gr offline requires the V2 model runner",
+        )
+        memory = settings.get("gpu_memory_utilization", 0.5)
+        check(
+            type(memory) in (float, int) and 0 < memory <= 1,
+            "gpu_memory_utilization must be in (0,1]",
         )
         for key in ("prefill_graph_enabled", "beam_graph_enabled"):
             check(type(settings.get(key, True)) is bool, f"{key} must be boolean")

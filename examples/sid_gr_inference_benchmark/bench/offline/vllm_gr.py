@@ -66,6 +66,12 @@ class Worker:
         return dict(
             attention={"prefill": impls, "decode": impls},
             model_runner=type(self.model_runner).__name__,
+            capacity={
+                "max_model_len": cfg.model_config.max_model_len,
+                "max_num_seqs": cfg.scheduler_config.max_num_seqs,
+                "max_num_batched_tokens": cfg.scheduler_config.max_num_batched_tokens,
+                "gpu_memory_utilization": cfg.cache_config.gpu_memory_utilization,
+            },
             flash_attention_versions={
                 phase: sorted({str(getattr(x, attr)) for x in layers})
                 for phase, attr in (
@@ -84,6 +90,7 @@ class Driver:
     def __init__(self, cell, prompts):
         settings = dict(cell["solution"]["server_settings"])
         settings.pop("model_runner", None)
+        memory = settings.pop("gpu_memory_utilization", 0.5)
         os.environ["VLLM_USE_V2_MODEL_RUNNER"] = "1"
         from vllm.inputs import tokens_input
         from vllm_gr.entrypoints.gr import GRLLM
@@ -130,7 +137,7 @@ class Driver:
             max_num_batched_tokens=max(8192, length + steps, b * length, b * w),
             max_num_seqs=max(w, b),
             max_logprobs=w,
-            gpu_memory_utilization=0.5,
+            gpu_memory_utilization=memory,
             distributed_executor_backend="uni",
             worker_extension_cls="bench.offline.vllm_gr.Worker",
         )

@@ -37,6 +37,53 @@ python3 run_benchmark.py --scenario configs/scenarios/qwen3_0_6b.yaml \
 - `python3 tools/render_reports.py OUTPUT` renders the reports again from the
   saved results, without Docker or a GPU.
 
+## Offline whole-batch benchmarking
+
+The [OneRec scenario](configs/scenarios/onerec_1_7b_offline.yaml) uses one
+synchronous native call with B prompts per sample. The [RTX experiment](configs/experiments/onerec_1_7b_offline_rtx.yaml)
+pairs the two solutions over 66 distinct shapes. To check a single shape:
+
+```bash
+python3 run_offline_benchmark.py --experiment configs/experiments/onerec_1_7b_offline_rtx.yaml \
+  --model /path/to/OneRec-1.7B --gpu 0 --cpus 0-7 --cache-dir /tmp/gr-cache \
+  --output results/rtx --cell 4 128 1024
+```
+
+Omit `--cell` for the grid. To benchmark an individual solution, pass
+`--scenario` and `--solution` in place of `--experiment`. Each cell starts a
+fresh engine. The scenario sets the effective input length including the
+optional boundary, the batch size, search width and generated tokens. This
+preset left-pads text with newline IDs and uses identical rows. Seeded token
+IDs and distinct rows are also supported. The OneRec three-token limit is a
+preset option. HTTP workloads retain their seeded stream and use
+`workload.concurrency` for independent in-flight requests. Both modes use
+`runs.warmups` and `runs.samples`. Existing HTTP YAMLs and saved reports
+with `runs.requests` remain readable.
+
+Both native drivers disable prefix caching, use the scenario dtype, freeze
+worker and caller GC after warmup, and time each blocking native API call
+through host return. Input construction, beam materialization for validation,
+hashing and snapshots run outside that interval. A CPU container using the
+baseline image materializes the effective token IDs once and both arms read
+the same saved input file. vLLM-GR returns lazy full
+sequences. The saved candidates use generated token IDs and cumulative log
+probabilities. Each row must have W distinct sequences with finite descending
+scores. Native candidate pools are W in vLLM-GR and 2W in SGLang. Paired
+results report top-1 equality, set and rank overlap and the largest score
+difference for matching token sequences.
+
+Each cell saves its effective prompts, checked beams, sample-to-beam hashes,
+all batch times, worker attention implementations and measured graph counts.
+P99 uses linear interpolation across 48 samples. The host records checkpoint
+and image pins, source hashes, the Docker command, CPU activity and GPU slowdown.
+Matching output directories resume verified cells. The RTX solution selects FA4 prefill.
+Select `onerec_1_7b_offline_h20_a100.yaml` for the same 66 shapes on H20 or
+A100, or `onerec_1_7b_offline_l20.yaml` for the L20 comparison's 62 shapes.
+These two presets request FlashInfer for prefill and decode. The runner
+checks the loaded worker backend on the target GPU. Each preset uses the
+same 3 warmups and 48 samples for both engines, including L20 where the
+published sample counts vary by configuration.
+
 ## Outputs
 
 ```text
@@ -71,7 +118,7 @@ With one solution, its files are in `OUTPUT`.
    results pool all rounds.
 2. **Load.** A closed loop: at concurrency *k*, *k* clients each send their
    next request as soon as the reply arrives. Each client first sends
-   `runs.warmups` unmeasured requests, then the clients send `runs.requests`
+   `runs.warmups` unmeasured requests, then the clients send `runs.samples`
    measured ones. No request is sent twice.
 3. **Latency and throughput.** Latency is the client's time from sending a
    request to parsing its reply, over a new loopback HTTP connection.
@@ -177,7 +224,7 @@ workload:
   seed: 42                    # seeds the token IDs and lengths
 runs:
   rounds: 5                   # each starts a new server and measures every concurrency
-  requests: 500               # measured requests per concurrency in each round
+  samples: 500                # measured requests per concurrency in each round
   warmups: 10                 # unmeasured requests per client before them
   profile_requests: 3         # requests each GPU profile captures
   profile_concurrency: 4      # optional: the concurrency profiled under load; default the largest
