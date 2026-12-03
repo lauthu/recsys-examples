@@ -25,12 +25,14 @@ import typing
 from dataclasses import dataclass
 from typing import Any
 
-from bench import engines
+from bench import engines, test_data
 from bench.common import fail, read_json, write_json
 from bench.engines.sglang import TRIE_HEAD_FILE
 from bench.test_data import Prompt
-from bench.test_data import block_layout as block_layout
-from bench.test_data import make_workload as make_workload
+
+# Public names used by callers of the original HTTP suite.
+block_layout = test_data.block_layout
+make_workload = test_data.make_workload
 
 SHA1 = re.compile(r"[0-9a-f]{40}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
