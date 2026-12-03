@@ -37,6 +37,36 @@ python3 run_benchmark.py --scenario configs/scenarios/qwen3_0_6b.yaml \
 - `python3 tools/render_reports.py OUTPUT` renders the reports again from the
   saved results, without Docker or a GPU.
 
+## Offline whole-batch comparison
+
+For the vLLM-GR blog workload, use `run_offline_benchmark.py` and
+[the OneRec scenario](configs/offline/onerec_1_7b.yaml). A batch of size B
+submits B prompts in one beam-search call. The runner starts a fresh engine
+for each batch size, width and input length. It issues three warmup batches,
+times 48 complete batches through return of the candidates and reports the
+99th percentile in milliseconds. The HTTP suite above measures per-request
+latency at a specified client concurrency.
+
+```bash
+python3 run_offline_benchmark.py --scenario configs/offline/onerec_1_7b.yaml \
+  --image configs/images/vllm_gr_main_af5e913.yaml --model /path/to/OneRec-1.7B \
+  --output logs/onerec-offline --cache-dir /tmp/onerec-cache --gpu 0 --cpus 0-7
+```
+
+Select the corresponding SGLang image YAML to run the same grid with SGLang.
+For one cell, add `--cell 4 128 1024` (batch size, beam width, input tokens).
+The vLLM-GR image runs its upstream `offline_beam_search.py`. The SGLang image
+runs the suite's `bench/offline_sglang.py` with the same padded prompt and SID
+begin token. The native per-row candidate pools are W and 2W respectively.
+The supplied SGLang tuning uses FA4 prefill on RTX PRO 6000. Verify the
+attention backend on a different architecture and record any configuration
+changes in that GPU's scenario.
+
+The manifest records the engine and suite revisions, image ID, checkpoint
+hashes, scenario, host and GPU UUID. Each cell saves its command, log,
+individual batch timings and validated P99. Rerunning into the same output
+directory resumes completed cells with matching provenance.
+
 ## Outputs
 
 ```text
