@@ -8,8 +8,9 @@ import dataclasses
 from types import SimpleNamespace
 
 import pytest
-import run_benchmark as runner
 import yaml
+
+import run_benchmark as runner
 from bench import config as configs
 from bench import engines
 from bench.engines.patching import redacted
@@ -123,7 +124,11 @@ def test_the_sglang_solutions_share_their_server_settings():
     """Their files say so: the solutions with shared-context attention differ
     in image and environment, the two with GR paged attention in neither, and
     the ones for a large model in the share of GPU memory SGLang reserves."""
-    files = sorted((CONFIGS / "solutions").glob("sglang*.yaml"))
+    files = sorted(
+        p
+        for p in (CONFIGS / "solutions").glob("sglang*.yaml")
+        if "_offline" not in p.stem
+    )
     assert len(files) == 11
     shared = {}  # {attention: the settings its files share}
     for file in files:
@@ -144,7 +149,10 @@ def test_fixed_width_decode_graphs_get_their_token_capacity_without_a_trie():
     for file in EXPERIMENTS:
         experiment = configs.load_experiment(file)
         scenario = configs.load_scenario(CONFIGS / experiment.scenario)
-        if scenario.catalog is not None:
+        if (
+            getattr(scenario, "mode", "http") == "offline"
+            or scenario.catalog is not None
+        ):
             continue
         for arm in experiment.arms:
             env = configs.load_solution(CONFIGS / arm.solution, scenario)[1].env
