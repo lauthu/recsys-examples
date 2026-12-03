@@ -5,3 +5,4 @@ source:
   commit: a3551f5b6cf60d48e2b42696725ce9df5a5e2525
 name: sgl-project-sglang:pr54346-a3551f5b6cf6
 id: sha256:a7582ed3951da626668b618cc6ac07c60cedafaa102d94fe853e87bfcb8d9b15
+registry_ref: ${BENCH_REGISTRY}/sgl-project-sglang@sha256:8450a8b1904b440de5d385a1533c5965f20a672eb53b2d84658403fee516fbce

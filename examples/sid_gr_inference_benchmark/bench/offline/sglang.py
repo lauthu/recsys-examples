@@ -22,14 +22,23 @@ def state(original):
         facts = http.runtime(scheduler)
         runner = scheduler.tp_worker.model_runner
         backend = runner.attn_backend
-        versions = {
-            phase: getattr(
-                getattr(backend, phase + "_backend", backend), "fa_impl_ver", None
-            )
+        implementations = {
+            phase: getattr(backend, phase + "_backend", backend)
             for phase in ("prefill", "decode")
         }
+        kernel = getattr(implementations["decode"], "shared_context_kernel", None)
         response.internal_state["bench"] = {
-            "flash_attention_versions": versions,
+            "flash_attention_versions": {
+                phase: getattr(impl, "fa_impl_ver", None)
+                for phase, impl in implementations.items()
+            },
+            "attention_classes": {
+                phase: [base.__name__ for base in type(impl).__mro__]
+                for phase, impl in implementations.items()
+            },
+            "shared_context_kernel": (
+                f"{kernel.__module__}.{kernel.__name__}" if kernel else None
+            ),
             "attention": facts["attention"],
             "dtype": facts["dtype"],
             "length_penalty": facts["length_penalty"],
@@ -101,8 +110,8 @@ class Driver:
             random_seed=cell["seed"],
             disable_radix_cache=True,
             max_running_requests=2 * b * (w + 1),
-            cuda_graph_bs_decode=[w * i for i in range(1, b + 1)],
-            cuda_graph_bs_prefill=[length * i for i in range(1, b + 1)],
+            cuda_graph_bs_decode=sorted({w, b * w}),
+            cuda_graph_bs_prefill=[b * length],
         )
         if b * length >= 16384:
             settings["max_prefill_tokens"] = b * (length + steps + 1)
@@ -142,7 +151,7 @@ class Driver:
             requested = self.settings.get(phase + "_attention_backend")
             if requested in KNOWN_BACKENDS:
                 check(
-                    facts["attention"][phase] == KNOWN_BACKENDS[requested],
+                    KNOWN_BACKENDS[requested] in facts["attention_classes"][phase],
                     f"unexpected {phase} backend: {facts}",
                 )
             if requested in ("fa3", "fa4"):
