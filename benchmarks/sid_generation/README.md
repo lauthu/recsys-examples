@@ -1,12 +1,17 @@
-# SID-GR inference benchmark
+# SID generation benchmark
 
 Measures the beam-search latency and throughput of HTTP inference servers and
 shows where each engine's time goes. Every engine gets the same seeded
 requests, the same checks and the same report.
 
+For the SID-GR engine's own quick starts, offline checks and comparison
+scripts, see [the SID-GR example](../../examples/sid-gr-inference/README.md).
+Use this suite for comparisons that need a common HTTP workload, pinned
+engine images and per-round reports.
+
 | `engine` | Server | Beam-search API |
 | --- | --- | --- |
-| `sid-gr` | [SID-GR](../sid-gr-inference) | `n` beams |
+| `sid-gr` | [SID-GR](../../examples/sid-gr-inference) | `n` beams |
 | `sglang` | [SGLang](https://github.com/sgl-project/sglang): `main`, a pull request's branch or a fork | `beam_width`; with a catalog, the trie output head, at a commit that has it |
 | `vllm-gr` | [vLLM-GR](https://github.com/vllm-project/vllm-gr) | native `/v1/completions`, full-vocabulary Beam search |
 
@@ -17,16 +22,22 @@ runtime, the checkpoint the scenario pins, and the image of each solution
 ([images/](images/README.md)).
 
 ```bash
-cd examples/sid_gr_inference_benchmark
-# Once per image: pull the build its image file pins, or build it from a clone.
+cd benchmarks/sid_generation
+# Build from a local clone containing the pinned commit.
 images/build.sh configs/images/sglang_main_a92f5a1.yaml /path/to/sglang
 
 python3 run_benchmark.py --scenario configs/scenarios/qwen3_0_6b.yaml \
   --solution configs/solutions/sglang.yaml \
-  --model /path/to/Qwen3-0.6B --output logs/sglang \
+  --model /path/to/Qwen3-0.6B --output logs/sglang --allow-dirty \
   --server-cpus 0-9 --client-cpus 10 --gpu 0
 ```
 
+- The example permits a local rebuild with `--allow-dirty`. For an exact
+  reproduction, load the pinned image and omit that flag. The report records
+  the actual image ID and whether the pin matched.
+- `--cache-dir DIR` sets the parent directory for per-image JIT caches.
+  A dry run previews the pinned IDs. A live run using a local rebuild uses
+  that build's actual ID.
 - Repeat `--solution` to compare solutions. They run one after another, and
   `--baseline NAME` picks the one the others are compared with (default:
   `sglang`, else the first).
@@ -299,6 +310,10 @@ arms:                             # each arm is one solution
 
 - One file is one comparison: what a table in a pull request reports. The
   command line says only where it runs; each file starts with its command.
+- The shipped experiments preserve the inputs for the SGLang #53919 and GR
+  paged-attention comparisons. For a SID-GR versus SGLang run, use the same
+  scenario with `--solution configs/solutions/sid_gr.yaml` and
+  `--solution configs/solutions/sglang.yaml`.
 - Each arm is one solution, under the name its output directory and its row in
   `summary.md` get. Two arms cannot run the same solution.
 - The arms take turns. Every round measures each arm once on a new server: odd

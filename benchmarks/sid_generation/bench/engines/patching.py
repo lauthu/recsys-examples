@@ -40,7 +40,7 @@ class Patch(NamedTuple):
     target: str  # "package.module:Owner.method" or "package.module:function"
     hook: Callable  # hook(original) -> replacement
     adds: str  # what the patch adds, for readers and the server log
-    profile_only: bool = False  # only in the profiled process (BENCH_PROFILE=1)
+    profile_only: bool = False  # BENCH_PROFILE is requests or steps
     # The target's module exists only at some commits of the engine: skip the
     # patch where it does not. A module that exists without the target still
     # stops the server.

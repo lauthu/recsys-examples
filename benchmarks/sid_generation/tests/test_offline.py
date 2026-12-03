@@ -4,7 +4,6 @@ import dataclasses
 import json
 
 import pytest
-
 from bench import config
 from bench.offline.config import Workload
 from bench.offline.runner import measure

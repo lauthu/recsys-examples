@@ -31,7 +31,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
-
 from bench import catalog, machine, provenance
 from bench.cli import cpu_list, cpu_numbers
 from bench.common import CACHE_ENV, PROFILES, fail, read_json, write_json
@@ -84,27 +83,29 @@ def git(path, *args):
     return subprocess.run(command, capture_output=True, text=True).stdout
 
 
-def checkout(path, *pathspec, untracked="no"):
-    """Report label and a fingerprint that changes with the checked-out files."""
+def checkout(path, *pathspec):
+    """Commit label for the benchmark sources, including local edits."""
     commit = git(path, "rev-parse", "HEAD").strip()
     if not commit:
-        return "(not a git checkout)", None
-    status = git(path, "status", "--porcelain", f"-u{untracked}", "--", *pathspec)
-    diff = git(path, "diff", "HEAD", "--", *pathspec)
-    label = commit[:12] + (" with uncommitted changes" if status else "")
-    return label, hashlib.sha256((commit + status + diff).encode()).hexdigest()
+        return "(not a git checkout)"
+    status = git(path, "status", "--porcelain", "-unormal", "--", *pathspec)
+    return commit[:12] + (" with uncommitted changes" if status else "")
 
 
 def input_state(args, run):
     """Benchmark code and model identity; compared before and after the runs."""
-    files = [p for p in sorted(BENCH.rglob("*")) if p.is_file()]
-    files = [p.read_bytes() for p in files if "__pycache__" not in p.parts]
+    runner = ROOT / "run_benchmark.py"
+    digest = hashlib.sha256()
+    for path in [runner, *sorted(BENCH.rglob("*"))]:
+        if path.is_file() and "__pycache__" not in path.parts:
+            digest.update(os.fsencode(path.relative_to(ROOT)) + b"\0")
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
     model = [
         (p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in args.model.iterdir()
     ]
     return {
-        "tools": checkout(ROOT, "bench", untracked="normal")[0],
-        "tools_hash": hashlib.sha256(b"".join(files)).hexdigest(),
+        "tools": checkout(ROOT, runner.name, BENCH.name),
+        "tools_hash": digest.hexdigest(),
         "model": sorted(model),
     }
 
@@ -289,7 +290,9 @@ def parse_args(argv):
     )
     parser.add_argument("--output", type=Path, required=True, help="new or empty dir")
     parser.add_argument(
-        "--cache-dir", type=Path, help="JIT cache (default: OUTPUT/../.cache/IMAGE)"
+        "--cache-dir",
+        type=Path,
+        help="root for per-image JIT caches (default: OUTPUT/../.cache)",
     )
     parser.add_argument(
         "--baseline",
@@ -411,11 +414,12 @@ def schedule(runs, scenario, alternate):
     return steps
 
 
-def dry_run_commands(args, cache, steps, label=False):
+def dry_run_commands(args, steps, label=False):
     """Print the docker command of each (run, phase), under a line that names
     it if `label`."""
     for run, phase in steps:
         image = run.image_pin.id
+        cache = cache_dir(args, image)
         if label:
             print(f"== {run.name} {phase}")
         print(shlex.join(docker_command(args, run, cache, image, "bench", phase)))
@@ -467,17 +471,14 @@ def main(argv=None):
     shared_catalog = load_catalog(args, scenario, runs, vocab)
     if args.dry_run:
         items = shared_catalog.info["items"] if shared_catalog is not None else None
-        cache = args.cache_dir or args.output.parent / ".cache"
         for run in runs:
             added = added_settings(run, run_config(args, run, vocab, items))
             print(f"# {run.name}: added to the solution's settings (PORT is per run)")
             print(yaml.safe_dump(added, sort_keys=False).rstrip())
             if not experiment:  # its server processes, one after another
-                dry_run_commands(
-                    args, cache, [(run, p) for p in run_phases(scenario, run)]
-                )
+                dry_run_commands(args, [(run, p) for p in run_phases(scenario, run)])
         if experiment:  # the arms' server processes, in the order they take turns
-            dry_run_commands(args, cache, steps, label=True)
+            dry_run_commands(args, steps, label=True)
         return 0
 
     for run in runs:
@@ -528,17 +529,16 @@ def run_phases(scenario, run):
     return phases
 
 
-def cache_dir(args, run):
-    """The JIT cache of the run's image, kept between server processes."""
-    return (
-        args.cache_dir or args.output.parent / ".cache" / run.image.split(":")[-1][:12]
-    )
+def cache_dir(args, image):
+    """The JIT cache of one image ID, kept between server processes."""
+    root = args.cache_dir or args.output.parent / ".cache"
+    return root / image.removeprefix("sha256:")[:12]
 
 
 def prepare_run(args, run, model_config, rows, shared_catalog):
     """Write what the run's containers read; return (catalog identity, input
     state), which finish_run takes."""
-    (cache_dir(args, run) / "home").mkdir(parents=True, exist_ok=True)
+    (cache_dir(args, run.image) / "home").mkdir(parents=True, exist_ok=True)
     run.work.mkdir(parents=True)
     catalog_info = prepare(args, run, model_config, rows, shared_catalog)
     return catalog_info, input_state(args, run)
@@ -548,7 +548,7 @@ def run_phase(args, run, phase):
     """One server process of the run, in a new container, watched for other
     work on the machine and for a GPU that slows its clocks."""
     name = f"bench-{uuid.uuid4().hex[:12]}"
-    argv = docker_command(args, run, cache_dir(args, run), run.image, name, phase)
+    argv = docker_command(args, run, cache_dir(args, run.image), run.image, name, phase)
     resources = args.resources
     own = resources.server_cpus + resources.client_cpus
     with machine.Watch(own, resources.gpu) as watch:

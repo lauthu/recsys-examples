@@ -17,7 +17,7 @@
 {{ common.method(workload, runs, resamples) }}
 - **Change against the baseline,** {{ baseline | code }}: of the mean latency at the same concurrency, with a paired 95% interval, since every engine's bootstrap resamples draw the same requests.
 {% if refresh %}
-- **Noise floor:** {{ refresh | code }} is the baseline measured again in every round, so its change against the baseline is what this run cannot tell apart. A change is beyond the noise floor when it is larger than both ends of that interval.
+- **Noise floor:** {{ refresh | code }} is the baseline measured again in every round, so its change against the baseline is what this run cannot tell apart. A change is beyond the noise floor when its entire 95% interval lies above +N or below −N, where N is the largest absolute endpoint of the refresh interval.
 {% endif %}
 {% if packages %}
 - **Packages:** the engines ran on different versions of {{ packages | map("first") | join(", ") }} ([Versions](#versions)), so a difference between them is not only their code's.

@@ -350,7 +350,7 @@ def main():
             )
             tag = f"b{b}_w{w}_l{length}"
             directories = {}
-            for name in (list(arms) if index % 2 == 0 else list(reversed(arms))):
+            for name in list(arms) if index % 2 == 0 else list(reversed(arms)):
                 cell = dict(
                     prompt_file_sha256=provenance.sha256_file(prompt_file),
                     batch_size=b,

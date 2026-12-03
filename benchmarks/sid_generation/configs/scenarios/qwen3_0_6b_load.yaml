@@ -3,9 +3,8 @@
 # unknown keys and wrong types fail.
 #
 # Load: qwen3_0_6b.yaml with prompt lengths from 256 to 2,048 tokens at four
-# concurrency values, each measured in every round (README, Concurrency and
-# prompt lengths). SID-GR runs prompts shorter than context_length without
-# CUDA graphs.
+# concurrency values, each measured in every round. SID-GR runs prompts shorter
+# than context_length without CUDA graphs.
 
 model:
   id: Qwen/Qwen3-0.6B

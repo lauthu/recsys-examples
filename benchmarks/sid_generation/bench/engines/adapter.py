@@ -30,7 +30,7 @@ class Adapter:
         CACHE_ENV + "HOME PYTHONPATH CUDA_VISIBLE_DEVICES BENCH_PROFILE".split()
     )
     endpoint = "/generate"
-    ambient = AMBIENT
+    ambient: tuple[str, ...] = AMBIENT
     ready = "/pilot/ready"
     # With a catalog, the engine serves a generated copy of the checkpoint, whose
     # config.json gets these keys on top of the checkpoint's.

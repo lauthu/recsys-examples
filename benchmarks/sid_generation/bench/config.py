@@ -26,8 +26,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from bench import engines, test_data
-from bench.common import fail, read_json, write_json
-from bench.engines.sglang import TRIE_HEAD_FILE
+from bench.common import TRIE_HEAD_FILE, fail, read_json, write_json
 from bench.test_data import Prompt
 
 # Public names used by callers of the original HTTP suite.

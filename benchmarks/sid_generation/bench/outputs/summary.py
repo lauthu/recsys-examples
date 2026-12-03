@@ -86,16 +86,15 @@ def change(level, base):
 def mark_noise_floor(rows, refresh):
     """Say for each row of one concurrency whether its change against the
     baseline is beyond the noise floor. The floor comes from `refresh`, the arm
-    that measures the baseline again in every round: a change is beyond it when
-    it is larger than both ends of that arm's interval."""
+    that measures the baseline again in every round. The whole candidate interval
+    must clear the largest absolute endpoint of the refresh interval."""
     floor = next((row["change"] for row in rows if row["name"] == refresh), None)
+    noise = max(abs(floor[1]), abs(floor[2])) if floor else None
     for row in rows:
-        compared = floor and row["change"] and row["name"] != refresh
-        row["beyond_noise"] = (
-            abs(row["change"][0]) > max(abs(floor[1]), abs(floor[2]))
-            if compared
-            else None
-        )
+        row["beyond_noise"] = None
+        if noise is not None and row["change"] and row["name"] != refresh:
+            _, low, high = row["change"]
+            row["beyond_noise"] = low > noise or high < -noise
 
 
 def busy_rows(everything, names):

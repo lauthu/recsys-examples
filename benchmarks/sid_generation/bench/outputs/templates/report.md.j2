@@ -294,7 +294,7 @@ The {{ "capture of one request at a time" if run.name == "profile" else "capture
 
 <details><summary>Changes to the engine's own HTTP server (observed)</summary>
 
-The launcher runs the engine's own server and patches only these methods, as reported by the server; each hook calls the original unchanged. `PATCHES` in `bench/engines/*_server.py` says what each one adds. The rounds patched:
+The launcher runs the engine's own server and patches only these methods, as reported by the server; each hook calls the original unchanged. `patches()` in each engine's launcher describes what each hook adds. The rounds patched:
 
 {% for patch in setup.patches %}
 - {{ patch | code }}

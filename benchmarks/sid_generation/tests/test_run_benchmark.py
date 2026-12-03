@@ -6,6 +6,8 @@ import hashlib
 import json
 import random
 import re
+import subprocess
+import sys
 from argparse import Namespace
 
 import pytest
@@ -13,9 +15,9 @@ import run_benchmark as runner
 import yaml
 from bench import config as configs
 from bench import engines
-from bench.common import read_json
+from bench.common import TRIE_HEAD_FILE, read_json
 from bench.config import Workload
-from bench.engines.sglang import TRIE_HEAD_FILE, decode_rows, prefill_tokens
+from bench.engines.sglang import decode_rows, prefill_tokens
 from tests.fixtures import run_config
 
 CONFIGS = (
@@ -491,6 +493,51 @@ def command(tmp_path, *engine_names):
     for name in engine_names:
         argv += ["--solution", str(path(name))]
     return argv
+
+
+def test_runner_edits_change_the_manifest_label_and_input_hash(tmp_path, monkeypatch):
+    bench = tmp_path / "bench"
+    bench.mkdir()
+    model = tmp_path / "model"
+    model.mkdir()
+    runner_file = tmp_path / "run_benchmark.py"
+    runner_file.write_text("# original")
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(["git", "add", runner_file.name], cwd=tmp_path, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "-qm",
+            "initial",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+    monkeypatch.setattr(runner, "ROOT", tmp_path)
+    monkeypatch.setattr(runner, "BENCH", bench)
+    args = Namespace(model=model)
+    before = runner.input_state(args, None)
+    runner_file.write_text("# edited")
+    after = runner.input_state(args, None)
+    assert after["tools"] == before["tools"] + " with uncommitted changes"
+    assert after["tools_hash"] != before["tools_hash"]
+
+
+def test_config_import_leaves_engine_adapters_unloaded():
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys, bench.config; assert 'bench.engines.sglang' not in sys.modules",
+        ],
+        cwd=runner.ROOT,
+        check=True,
+    )
 
 
 def test_dry_run_prints_every_phase_and_writes_nothing(tmp_path, capsys):
