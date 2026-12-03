@@ -1,0 +1,22 @@
+model:
+  id: OpenOneRec/OneRec-1.7B
+  revision: cc4d0b5b7294ecf75e40be1c77fa6b7d284bb84b
+  dtype: bfloat16
+  sha256:
+    config.json: 43b8f3bd16d42450a441ba040bb20c0acf5e889f793d87ea4d3213d62572b94f
+    model-00000-of-00001.safetensors: cabc217fad6129ab15643753b7f7a2d8791f245f8c25a51c87f92499c574628d
+    model.safetensors.index.json: a550c1b0e1008769e86bfd0da28b2cc6505a46f46f086230d15866726742f490
+workload:
+  context_length: 1024
+  beam_width: 64
+  output_tokens: 3
+  concurrency:
+  - 1
+  - 4
+  - 8
+  seed: 42
+runs:
+  rounds: 1
+  requests: 48
+  warmups: 3
+  profile_requests: 1
