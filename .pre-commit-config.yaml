@@ -34,3 +34,10 @@ repos:
                 "--exclude=^examples/AI-Search-Plugin/"
             ]
         pass_filenames: false
+    -   id: mypy
+        name: mypy (beam-search serving benchmark)
+        entry: env MYPYPATH=benchmarks/beam_search_serving mypy benchmarks/beam_search_serving
+        args: ["--ignore-missing-imports", "--explicit-package-bases"]
+        additional_dependencies: ["types-PyYAML==6.0.12.20240311"]
+        files: ^benchmarks/beam_search_serving/
+        pass_filenames: false

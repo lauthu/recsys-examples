@@ -27,8 +27,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from bench import engines
-from bench.common import fail, read_json, write_json
-from bench.engines.sglang import TRIE_HEAD_FILE
+from bench.common import TRIE_HEAD_FILE, fail, read_json, write_json
 
 SHA1 = re.compile(r"[0-9a-f]{40}")
 SHA256 = re.compile(r"[0-9a-f]{64}")

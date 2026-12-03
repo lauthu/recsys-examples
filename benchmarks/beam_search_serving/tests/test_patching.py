@@ -313,6 +313,8 @@ def test_overlap_scheduler_copies_keep_their_batch_phase(monkeypatch):
         return contextlib.nullcontext()
 
     monkeypatch.setattr(sglang_server, "nvtx", nvtx)
+    monkeypatch.setattr(sglang_server, "MARKS", "requests")
+    monkeypatch.setattr(sglang_server, "_capturing", True)
     monkeypatch.setattr(sglang_server, "_batch_phase", {})
     monkeypatch.setattr(sglang_server, "_decode_steps", {})
 
@@ -341,6 +343,7 @@ def test_overlap_scheduler_copies_keep_their_batch_phase(monkeypatch):
         if len(queue) > 1:
             scheduler.process_batch_result(queue.pop(0), None)
     scheduler.process_batch_result(queue.pop(0), None)
+    assert not sglang_server._batch_phase
     phases = [label for kind, label in pushed if kind == "phase"]
     assert phases == [
         "prefill",
@@ -350,6 +353,55 @@ def test_overlap_scheduler_copies_keep_their_batch_phase(monkeypatch):
         "decode_1",
         "decode_2",
     ]
+
+
+def test_phase_bookkeeping_is_scoped_to_a_scheduler_capture(monkeypatch):
+    server = sglang_server
+    monkeypatch.setattr(server, "_capturing", False)
+    monkeypatch.setattr(server, "_batch_phase", {})
+    monkeypatch.setattr(server, "_decode_steps", {})
+    monkeypatch.setattr(server, "MARKS", "requests")
+    run = server.batch_scope("run", "scheduler_forward")(lambda scheduler, batch: batch)
+    # Warmup bypasses all phase bookkeeping, even reading the batch's requests.
+    assert run(None, None) is None
+    manager = types.SimpleNamespace(profile_in_progress=True)
+    start = server.capture_started(lambda manager: True)
+    stop = server.capture_stopped(lambda manager: None)
+    batch = types.SimpleNamespace(
+        reqs=[types.SimpleNamespace(rid="r")],
+        forward_mode=types.SimpleNamespace(is_decode=lambda: True),
+    )
+    for _ in range(2):
+        assert start(manager)
+        assert server.batch_phase(batch, advance=True) == ("r", "decode_1")
+        stop(manager)
+        assert (
+            not server._capturing
+            and not server._batch_phase
+            and not server._decode_steps
+        )
+
+
+def test_http_capture_tracks_successful_starts_and_clears_on_stop_errors(monkeypatch):
+    monkeypatch.setattr(sglang_server, "_capturing", False)
+
+    async def fail():
+        raise RuntimeError("profile control failed")
+
+    async def respond(response):
+        return response
+
+    start = sglang_server.capture_route(True)
+    with pytest.raises(RuntimeError):
+        asyncio.run(start(fail)())
+    assert not sglang_server._capturing
+    for code, active in [(403, False), (200, True)]:
+        response = types.SimpleNamespace(status_code=code)
+        assert asyncio.run(start(respond)(response)) is response
+        assert sglang_server._capturing is active
+    with pytest.raises(RuntimeError):
+        asyncio.run(sglang_server.capture_route(False)(fail)())
+    assert not sglang_server._capturing
 
 
 def test_overlap_scheduler_copies_keep_their_step_times(monkeypatch):

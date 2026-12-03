@@ -15,7 +15,7 @@ Same
     builds. Requests go to SID-GR's own handlers; there is no proxy or extra hop.
 
 Different, and nothing else
-  - PATCHES: the methods listed there. Hooks follow the rules in
+  - patches(): the methods listed there. Hooks follow the rules in
     bench/engines/patching.py: original arguments and results, no GPU sync.
   - "always" entries add four routes and leave every other route to the
     original dispatcher (about 85 ns per request), and note when each request's

@@ -44,7 +44,11 @@ images/build.sh configs/images/sid_gr_main_4474c04.yaml ../..
 
 An SGLang image file with `base` is built on the image that file names: the
 base image with `python/sglang`, SGLang's Python package, replaced by this
-commit's. SGLang's Dockerfile installs the package in place
+commit's. If you rebuild the base locally, set `id` in your local copy of its
+image YAML to the ID printed by the build before building the child.
+The builder keeps a local `sid-gr-bench-base:<full image ID without sha256:>`
+tag for each base it uses, so layered builds can reference the exact image.
+SGLang's Dockerfile installs the package in place
 (`/sgl-workspace/sglang`), so the server runs the replaced code.
 
 - It builds in seconds; a build by SGLang's Dockerfile takes about half an hour.
