@@ -117,3 +117,60 @@ def test_hooks_pair_overlapping_dispatches_and_preserve_results():
     assert [
         p.target.rsplit(".", 1)[-1] for p in server.patches() if p.profile_only
     ] == ["execute", "sample"]
+
+
+def test_profiler_checks_worker_device_and_does_not_commit_failed_transition(
+    monkeypatch,
+):
+    import contextlib
+    import sys
+
+    calls = []
+    worker = SimpleNamespace(device=3)
+    cudart = SimpleNamespace(
+        cudaProfilerStart=lambda: calls.append("start") or 0,
+        cudaProfilerStop=lambda: calls.append("stop") or 1,
+    )
+    cuda = SimpleNamespace(
+        device=lambda device: contextlib.nullcontext(calls.append(("device", device))),
+        synchronize=lambda device: calls.append(("sync", device)),
+        cudart=lambda: cudart,
+    )
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=cuda))
+    monkeypatch.setattr(server, "_capturing", False)
+    server.PilotWorker.pilot_profile(worker, True)
+    with pytest.raises(RuntimeError, match="Stop.*1"):
+        server.PilotWorker.pilot_profile(worker, False)
+    assert server._capturing is True
+    assert calls == [
+        ("device", 3),
+        ("sync", 3),
+        "start",
+        ("device", 3),
+        ("sync", 3),
+        "stop",
+    ]
+
+
+def test_worker_freezes_gc_and_adapter_uses_control_route(monkeypatch):
+    from bench.engines import vllm_gr
+
+    calls = []
+    monkeypatch.setattr(
+        server,
+        "gc",
+        SimpleNamespace(
+            collect=lambda: calls.append("collect"),
+            freeze=lambda: calls.append("freeze"),
+            get_freeze_count=lambda: 12,
+        ),
+    )
+    assert server.PilotWorker().pilot_freeze_gc()
+    monkeypatch.setattr(
+        vllm_gr,
+        "call",
+        lambda port, method, route: calls.append((port, method, route))
+        or {"frozen": True},
+    )
+    assert engines.get("vllm-gr").freeze_gc(None, 1234)
+    assert calls == ["collect", "freeze", (1234, "POST", "/pilot/freeze_gc")]
