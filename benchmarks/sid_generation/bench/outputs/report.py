@@ -182,7 +182,7 @@ def length_rows(results):
     workload, runs = results["scenario"].workload, results["scenario"].runs
     if workload.min_context_length is None:
         return None
-    lengths, levels = results["lengths"][: runs.requests], by_level(results["rounds"])
+    lengths, levels = results["lengths"][: runs.samples], by_level(results["rounds"])
     rows = []
     for low, high in length_bins(workload):
         inside = [i for i, n in enumerate(lengths) if low <= n < high]

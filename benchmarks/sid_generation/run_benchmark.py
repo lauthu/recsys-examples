@@ -32,6 +32,7 @@ from pathlib import Path
 
 import yaml
 from bench import catalog, machine, provenance
+from bench.cli import cpu_list, cpu_numbers
 from bench.common import CACHE_ENV, PROFILES, fail, read_json, write_json
 from bench.config import (
     Image,
@@ -75,28 +76,6 @@ class Run:
     @property
     def work(self):
         return self.output / ".work"
-
-
-def cpu_list(cpus):
-    """[0, 1, 2, 5] -> "0-2,5"."""
-    spans = []
-    for cpu in sorted(cpus):
-        if spans and cpu == spans[-1][1] + 1:
-            spans[-1][1] = cpu
-        else:
-            spans.append([cpu, cpu])
-    return ",".join(f"{a}-{b}" if a != b else str(a) for a, b in spans)
-
-
-def cpu_numbers(text):
-    """ "0-2,5" -> [0, 1, 2, 5]; the inverse of cpu_list."""
-    cpus = []
-    for part in text.split(","):
-        first, dash, last = part.partition("-")
-        if not first.isdigit() or (dash and not last.isdigit()):
-            raise argparse.ArgumentTypeError(f"{text!r} is not a CPU list like 0-2,5")
-        cpus += range(int(first), int(last or first) + 1)
-    return cpus
 
 
 def git(path, *args):
@@ -477,6 +456,8 @@ def main(argv=None):
     if experiment:  # its paths are relative to configs/
         args.scenario = (args.experiment.parent.parent / experiment.scenario).resolve()
     scenario = load_scenario(args.scenario)
+    if not isinstance(scenario, Scenario):
+        fail("use run_offline_benchmark.py for mode: offline")
     check_catalog(args, scenario)
     model_config = load_model(args.model, scenario.workload)
     if experiment:
@@ -511,7 +492,7 @@ def main(argv=None):
     if busy.split():
         fail(f"benchmark containers {busy.split()} are running; they would interfere")
     quiet = check_quiet(args)
-    rows = make_workload(scenario, model_config)
+    rows = make_workload(scenario, model_config, args.model)
     names = [run.name for run in runs]
     invocation = {
         "solutions": names,

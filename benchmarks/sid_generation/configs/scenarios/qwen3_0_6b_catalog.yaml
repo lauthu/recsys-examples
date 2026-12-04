@@ -20,7 +20,7 @@ workload:
 
 runs:
   rounds: 5             # in an experiment, a round measures every arm once
-  requests: 300         # measured requests per concurrency in each round
+  samples: 300         # measured requests per concurrency in each round
   warmups: 10           # unmeasured requests per client before them
   profile_requests: 3   # requests each GPU profile captures
 

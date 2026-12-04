@@ -1,0 +1,17 @@
+engine: sglang
+image: images/sglang_54346_a3551f5.yaml
+env:
+  SGLANG_ENABLE_BEAM_SHARED_CONTEXT_ATTENTION: 'true'
+  SGLANG_ENABLE_BEAM_DECODE_GRAPH: 'true'
+  SGLANG_USE_BEAM_FAST_VOCAB_SELECTION: 'true'
+  SGLANG_USE_QUACK_SWIGLU_GEMM: 'true'
+server_settings:
+  prefill_attention_backend: fa4
+  decode_attention_backend: flashinfer
+  cuda_graph_backend_prefill: breakable
+  chunked_prefill_size: -1
+  page_size: 1
+  mem_fraction_static: 0.7
+  skip_tokenizer_init: true
+  disable_radix_cache: true
+  log_level: warning

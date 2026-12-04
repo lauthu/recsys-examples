@@ -232,7 +232,7 @@ SCENARIO = Scenario(
     workload=Workload(
         context_length=2048, beam_width=256, output_tokens=3, concurrency=1, seed=42
     ),
-    runs=Runs(rounds=2, requests=4, warmups=1, profile_requests=2),
+    runs=Runs(rounds=2, samples=4, warmups=1, profile_requests=2),
 )
 
 

@@ -1009,22 +1009,27 @@ def catalog_status(scheduler):
     }
 
 
+def phase_attention_backend(runner, phase):
+    backend = runner.attn_backend
+    child = getattr(runner, f"{phase}_attn_backend", None)
+    child = child or getattr(backend, f"{phase}_backend", None)
+    # FlashInfer stores kernel selectors as strings. Hybrid backends store
+    # the actual phase-specific attention objects in these fields.
+    return backend if child is None or isinstance(child, str) else child
+
+
 def runtime(scheduler):
     """Facts read from the running scheduler; the client checks and reports them."""
     import sglang
 
     runner = scheduler.tp_worker.model_runner
-    backend = runner.attn_backend
-
-    def resolved(phase):
-        child = getattr(runner, f"{phase}_attn_backend", None)
-        child = child or getattr(backend, f"{phase}_backend", None)
-        return _class(backend if child is None or isinstance(child, str) else child)
-
     return {
         "sglang": sglang.__file__,
         "packages": {name: _version(name) for name in PACKAGES.split()},
-        "attention": {"prefill": resolved("prefill"), "decode": resolved("decode")},
+        "attention": {
+            phase: _class(phase_attention_backend(runner, phase))
+            for phase in ("prefill", "decode")
+        },
         "dtype": str(runner.dtype).removeprefix("torch."),
         "overlap": scheduler.enable_overlap,
         "catalog": catalog_status(scheduler),

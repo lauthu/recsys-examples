@@ -1,0 +1,8 @@
+scenario: scenarios/onerec_1_7b_offline_l20.yaml
+baseline: vllm-gr
+refresh_baseline: false
+arms:
+  - name: vllm-gr
+    solution: solutions/vllm_gr_offline.yaml
+  - name: sglang
+    solution: solutions/sglang_54346_offline_flashinfer.yaml

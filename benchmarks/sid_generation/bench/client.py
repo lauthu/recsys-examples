@@ -22,7 +22,6 @@ import argparse
 import contextlib
 import gc
 import http.client
-import math
 import os
 import signal
 import socket
@@ -34,6 +33,7 @@ from pathlib import Path
 from bench import catalog, engines
 from bench.common import PHASES, PROFILES, Step, call, read_json, write_json
 from bench.config import RunConfig, block_layout, load_concurrency
+from bench.validation import check
 
 FIRST_ROUND = "round_1"  # the run whose beams the summary compares
 
@@ -162,24 +162,6 @@ def timeline(measured, timed, runtime, output_tokens):
         for step in steps
     ]
     return phases, level_steps
-
-
-def check(result, workload, vocab_size, width=None):
-    """Beam count, tokens and scores, in descending score order."""
-    width = workload.beam_width if width is None else width
-    if len(result) != width:
-        raise ValueError(f"{len(result)} beams, expected {width}")
-    for tokens, score in result:
-        if len(tokens) != workload.output_tokens or any(
-            type(t) is not int or not 0 <= t < vocab_size for t in tokens
-        ):
-            raise ValueError(f"invalid beam tokens {tokens}")
-        if not math.isfinite(score):
-            raise ValueError("non-finite beam score")
-    if len({tuple(tokens) for tokens, _ in result}) != len(result):
-        raise ValueError("duplicate beams")
-    if any(b[1] > a[1] for a, b in zip(result, result[1:])):
-        raise ValueError("beams are not sorted by descending score")
 
 
 def stop(process, pid, profile):
@@ -338,10 +320,10 @@ def run(config, name, work=Path("/work")):
     start_row = block_layout(config.scenario)[0]  # each block's first measured row
     blocks = level_blocks(read_json(work / "workload.json"), config)
     mode = PROFILES.get(name, "")
-    count = runs.profile_requests if profile else runs.requests
+    count = runs.profile_requests if profile else runs.samples
     load = load_concurrency(config.scenario)
     if mode == "steps":  # each client sends profile_requests, as far as the block goes
-        count = min(load * count, max(runs.requests, runs.profile_requests))
+        count = min(load * count, max(runs.samples, runs.profile_requests))
     paths = None
     if config.catalog_items is not None:
         data = (work / "catalog.jsonl").read_bytes()

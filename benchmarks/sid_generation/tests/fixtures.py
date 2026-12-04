@@ -7,7 +7,7 @@ from bench.config import Model, Resources, RunConfig, Runs, Scenario, Solution, 
 WORKLOAD = Workload(
     context_length=4, beam_width=4, output_tokens=3, concurrency=1, seed=0
 )
-RUNS = Runs(rounds=1, requests=3, warmups=2, profile_requests=1)
+RUNS = Runs(rounds=1, samples=3, warmups=2, profile_requests=1)
 
 
 def run_config(

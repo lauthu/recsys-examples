@@ -1,0 +1,8 @@
+engine: vllm-gr
+image: images/vllm_gr_main_af5e913.yaml
+env: {}
+server_settings:
+  model_runner: v2
+  gpu_memory_utilization: 0.5
+  beam_graph_enabled: true
+  prefill_graph_enabled: true

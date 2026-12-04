@@ -19,15 +19,19 @@ Engine-specific rules live in the engine's module (bench/engines).
 """
 
 import dataclasses
-import random
 import re
 import types
 import typing
 from dataclasses import dataclass
 from typing import Any
 
-from bench import engines
+from bench import engines, test_data
 from bench.common import TRIE_HEAD_FILE, fail, read_json, write_json
+from bench.test_data import Prompt
+
+# Public names used by callers of the original HTTP suite.
+block_layout = test_data.block_layout
+make_workload = test_data.make_workload
 
 SHA1 = re.compile(r"[0-9a-f]{40}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -103,9 +107,17 @@ class Workload:
     # Per-request beam widths, cycled by request index; beam_width is their maximum.
     beam_widths: list[int] | None = None
 
+    prompt: Prompt | None = None
+    max_output_tokens: int | None = None
+
     def __post_init__(self):
         minimums = dict(context_length=1, beam_width=1, output_tokens=2, seed=0)
         at_least(self, "workload", **minimums)
+        check(
+            self.max_output_tokens is None
+            or self.output_tokens <= self.max_output_tokens,
+            "output_tokens exceeds this workload's maximum",
+        )
         levels = self.concurrency
         levels = levels if isinstance(levels, list) else [levels]
         check(
@@ -144,7 +156,7 @@ class Runs:
     # Rounds of measurement. Each round starts a new container and server and
     # measures every concurrency in turn; the results pool the rounds.
     rounds: int
-    requests: int  # measured requests per concurrency in each round
+    samples: int  # measured requests per concurrency in each round
     # Unmeasured requests per client before each concurrency's measured ones, so
     # concurrency k starts with k times as many and runs full before measuring.
     warmups: int
@@ -153,7 +165,7 @@ class Runs:
     profile_concurrency: int | None = None
 
     def __post_init__(self):
-        minimums = dict(rounds=1, requests=1, warmups=0, profile_requests=1)
+        minimums = dict(rounds=1, samples=1, warmups=0, profile_requests=1)
         at_least(self, "runs", **minimums)
 
     def warmups_at(self, concurrency):
@@ -410,6 +422,10 @@ def read_yaml(path):
 def parse(cls, value, name):
     """Build dataclass `cls` from a mapping, checking keys and field types."""
     check(isinstance(value, dict), f"{name} must be a mapping")
+    if cls is Runs and "requests" in value:
+        check("samples" not in value, f"{name}: specify only runs.samples")
+        value = dict(value)
+        value["samples"] = value.pop("requests")
     fields = {field.name: field for field in dataclasses.fields(cls)}
     required = {
         key for key, field in fields.items() if field.default is dataclasses.MISSING
@@ -465,7 +481,13 @@ def convert(kind, value, name):
 
 
 def load_scenario(path):
-    return parse(Scenario, read_yaml(path), f"scenario {path.name}")
+    data = read_yaml(path)
+    cls = Scenario
+    if isinstance(data, dict) and data.get("mode") == "offline":
+        from bench.offline.config import Scenario as OfflineScenario
+
+        cls = OfflineScenario
+    return parse(cls, data, f"scenario {path.name}")
 
 
 def load_solution(path, scenario):
@@ -478,7 +500,12 @@ def load_solution(path, scenario):
         + ("need" if adapter.takes_server_settings else "take no")
         + " server_settings",
     )
-    adapter.validate(solution, scenario)
+    if getattr(scenario, "mode", "http") == "offline":
+        from bench.offline.config import validate_solution
+
+        validate_solution(solution, scenario)
+    else:
+        adapter.validate(solution, scenario)
     return adapter, solution
 
 
@@ -506,41 +533,3 @@ def load_model(model, workload):
 def load_concurrency(scenario):
     """The concurrency the GPU profile under load captures."""
     return scenario.runs.profile_concurrency or max(scenario.workload.levels)
-
-
-def block_layout(scenario):
-    """(warmup rows, rows) of each concurrency's block of requests (a level):
-    every block holds the warmups the largest concurrency sends, then the
-    measured requests, which so start at the same row in every block."""
-    runs = scenario.runs
-    warmups = runs.warmups_at(max(scenario.workload.levels))
-    return warmups, warmups + max(runs.requests, runs.profile_requests)
-
-
-def make_workload(scenario, model_config):
-    """Seeded random token IDs without special tokens, identical for every engine.
-
-    Each concurrency gets its own block of requests (block_layout), in order, with new IDs and tokens, so a server never sees a request twice
-    and cannot answer one level from another. With min_context_length, the
-    seeded lengths are the same in every block.
-    """
-    workload = scenario.workload
-    special = set()
-    for key in ("bos_token_id", "eos_token_id", "pad_token_id"):
-        value = model_config.get(key)
-        special.update(value if isinstance(value, list) else [value])
-    allowed = [t for t in range(model_config["vocab_size"]) if t not in special]
-    count = block_layout(scenario)[1]
-    lengths = [workload.context_length] * count
-    if workload.min_context_length is not None:
-        draw = random.Random(f"{workload.seed}/lengths")
-        low, high = workload.min_context_length, workload.context_length
-        lengths = [draw.randint(low, high) for _ in range(count)]
-    rng = random.Random(workload.seed)
-    return [
-        {
-            "request_id": f"request-{i}",
-            "input_ids": rng.choices(allowed, k=lengths[i % count]),
-        }
-        for i in range(count * len(workload.levels))
-    ]
