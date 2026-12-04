@@ -1,0 +1,21 @@
+# Image: sgl-project/sglang#53919 at 32e38c2, two commits on `main` at a92f5a1.
+# Loaded into bench.config.Image; images/README.md explains the fields.
+
+engine: sglang
+
+# The commit the image holds. images/build.sh builds it from a clone:
+#   images/build.sh configs/images/sglang_53919_32e38c2.yaml /path/to/clone
+source:
+  url: https://github.com/lauthu/sglang
+  branch: beam-decode-graph-variable-width
+  commit: "32e38c2bdf3698795c7a5f136e153e7bcf2d90ff"
+
+# Built on that image: the same image with SGLang's Python package replaced
+# by this commit's, so the two share every dependency.
+base: images/sglang_main_a92f5a1.yaml
+
+# Its Docker name. A registry keeps the build under this name: pull it from there and the benchmark finds it by its ID.
+name: lauthu-sglang:beam-decode-graph-variable-width-32e38c2bdf36
+
+# The build the benchmark runs: the local image must have this ID. - An image keeps its ID when it is pushed and pulled. - A rebuild gets a new ID; it runs only with --allow-dirty, which the   report states.
+id: "sha256:b76ed2fae515b431b3c3bb7c0b45ac17f35ab5e3581f0e7454082d5c0c2a95d1"

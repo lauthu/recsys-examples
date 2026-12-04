@@ -34,3 +34,10 @@ repos:
                 "--exclude=^examples/AI-Search-Plugin/"
             ]
         pass_filenames: false
+    -   id: mypy
+        name: mypy (SID generation benchmark)
+        entry: env MYPYPATH=benchmarks/sid_generation mypy benchmarks/sid_generation
+        args: ["--ignore-missing-imports", "--explicit-package-bases"]
+        additional_dependencies: ["types-PyYAML==6.0.12.20240311"]
+        files: ^benchmarks/sid_generation/
+        pass_filenames: false

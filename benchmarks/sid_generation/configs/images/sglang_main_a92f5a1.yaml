@@ -1,0 +1,18 @@
+# Image: SGLang `main` at a92f5a1 (2026-11-28), built by SGLang's own
+# Dockerfile.
+# Loaded into bench.config.Image; images/README.md explains the fields.
+
+engine: sglang
+
+# The commit the image holds. images/build.sh builds it from a clone:
+#   images/build.sh configs/images/sglang_main_a92f5a1.yaml /path/to/clone
+source:
+  url: https://github.com/sgl-project/sglang
+  branch: main
+  commit: "a92f5a1ed20352587477a2a3cce8165c642d56fd"
+
+# Its Docker name. A registry keeps the build under this name: pull it from there and the benchmark finds it by its ID.
+name: sgl-project-sglang:main-a92f5a1ed203
+
+# The build the benchmark runs: the local image must have this ID. - An image keeps its ID when it is pushed and pulled. - A rebuild gets a new ID; it runs only with --allow-dirty, which the   report states.
+id: "sha256:2934245ff9146a015dbf8df2601a5848bf09dc2c91c5501a4ed86e596ef32993"

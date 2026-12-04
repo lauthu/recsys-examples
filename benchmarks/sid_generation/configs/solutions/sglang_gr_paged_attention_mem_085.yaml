@@ -1,0 +1,25 @@
+# Solution: the SGLang fork Clebrate/sglang, branch lyl/gr-paged-attention
+# (5693cb3), for a large model, with its GR paged attention at KV page size 16.
+# sglang_gr_paged_attention.yaml explains the settings and what the backend
+# serves.
+
+engine: sglang
+
+image: images/sglang_gr_paged_attention_5693cb3.yaml
+
+env:
+  PYTHONUNBUFFERED: "1"
+
+server_settings:   # as in sglang_gr_paged_attention.yaml, except mem_fraction_static
+  skip_tokenizer_init: true
+  disable_radix_cache: true
+  enable_gr: true
+  attention_backend: gr_paged
+  page_size: 16
+  cuda_graph_backend_prefill: disabled
+  cuda_graph_backend_decode: disabled
+  disable_overlap_schedule: true
+  chunked_prefill_size: -1
+  mem_fraction_static: 0.85         # the weights take most of the GPU
+  skip_server_warmup: true
+  log_level: warning

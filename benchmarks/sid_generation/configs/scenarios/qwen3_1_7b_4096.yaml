@@ -1,0 +1,28 @@
+# Scenario: Qwen3-1.7B, one request at a time: 256 beams over the whole
+# vocabulary (no catalog) on 4,096-token prompts.
+# Loaded into bench.config.Scenario.
+
+model:
+  id: Qwen/Qwen3-1.7B
+  # https://huggingface.co/Qwen/Qwen3-1.7B/tree/70d244cc86ccca08cf5af4e1e306ecf908b1ad5e
+  revision: "70d244cc86ccca08cf5af4e1e306ecf908b1ad5e"
+  # The local checkpoint must match these files exactly.
+  sha256:
+    config.json: "1ddb5b89ebc90dcb417a45c213d818577e65976454d29385c8f6140771d95197"
+    model-00001-of-00002.safetensors: "169ad53ec313c3a34b06c0809216e4fc072cce444a5d4ff2b59690d064130ed5"
+    model-00002-of-00002.safetensors: "912becff8d60672aa8628ef08c05898d9adf17c2ad4ae3caf99b065622fdeff9"
+    model.safetensors.index.json: "0d660e94b165eb912669a5249dff44b83188c4777a07ddb9611fb78d91b0578d"
+  dtype: bfloat16        # weights and activations while serving
+
+workload:
+  context_length: 4096
+  beam_width: 256
+  output_tokens: 3      # one from prefill, two decode steps
+  concurrency: 1        # one request in flight
+  seed: 42              # seeds the synthetic token IDs
+
+runs:
+  rounds: 5             # in an experiment, a round measures every arm once
+  requests: 300         # measured requests in each round
+  warmups: 10           # unmeasured requests before them
+  profile_requests: 3   # requests the GPU profile captures

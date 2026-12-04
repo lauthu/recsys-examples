@@ -1,0 +1,33 @@
+# Solution: the SGLang fork Clebrate/sglang, branch lyl/gr-paged-attention
+# (5693cb3), with its GR paged attention at KV page size 16. Prefill and decode
+# run without CUDA graphs.
+#
+# What this backend serves:
+# - beam requests only, over the whole vocabulary (no catalog here);
+# - one request at a time: the next one waits until the running one finishes;
+# - bfloat16 weights, on a GPU of the SM90 architecture: its decode kernel has
+#   no other variant;
+# - prompts of one length: the decode kernel is compiled for each prompt
+#   length, in KV pages, inside the first request that has it.
+
+engine: sglang
+
+image: images/sglang_gr_paged_attention_5693cb3.yaml
+
+env:
+  PYTHONUNBUFFERED: "1"
+
+server_settings:
+  skip_tokenizer_init: true         # requests send token IDs
+  disable_radix_cache: true         # no prefix reuse between requests
+  enable_gr: true                   # the fork's GR mode, which gr_paged requires
+  attention_backend: gr_paged       # prefill and decode attention over paged KV
+  page_size: 16                     # KV page size, in tokens
+  # gr_paged refuses CUDA graphs and the overlap scheduler.
+  cuda_graph_backend_prefill: disabled
+  cuda_graph_backend_decode: disabled
+  disable_overlap_schedule: true
+  chunked_prefill_size: -1          # one prefill chunk per request
+  mem_fraction_static: 0.7
+  skip_server_warmup: true          # the client sends its own warmups
+  log_level: warning

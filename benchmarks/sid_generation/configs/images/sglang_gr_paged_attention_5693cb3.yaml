@@ -1,0 +1,19 @@
+# Image: the SGLang fork Clebrate/sglang, branch lyl/gr-paged-attention, at
+# 5693cb3 (2026-11-27): GR paged attention on SGLang `main` of 2026-11-10,
+# built by the fork's own Dockerfile.
+# Loaded into bench.config.Image; images/README.md explains the fields.
+
+engine: sglang
+
+# The commit the image holds. images/build.sh builds it from a clone:
+#   images/build.sh configs/images/sglang_gr_paged_attention_5693cb3.yaml /path/to/clone
+source:
+  url: https://github.com/Clebrate/sglang
+  branch: lyl/gr-paged-attention
+  commit: "5693cb3cb94ea524928ef09ff052c02442ef53fa"
+
+# Its Docker name. A registry keeps the build under this name: pull it from there and the benchmark finds it by its ID.
+name: clebrate-sglang:lyl-gr-paged-attention-5693cb3cb94e
+
+# The build the benchmark runs: the local image must have this ID. - An image keeps its ID when it is pushed and pulled. - A rebuild gets a new ID; it runs only with --allow-dirty, which the   report states.
+id: "sha256:3011a0a11d39ca6d5239174f7719caf10f23aabe1e6428de9c1281d22337a3aa"
